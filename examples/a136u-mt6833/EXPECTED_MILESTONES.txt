@@ -1,0 +1,36 @@
+# Milestones observed in a manual run of SM-A136U (MT6833), build A136USQSFDYJ1. Reference only; do not borrow values.
+#
+# Tokens for other firmware are derived from that firmware's binaries by the firmware-analyzer. No firmware bytes are
+# included. Observed once (2026-10-05, artifact start.sh, Docker amd64); not a byte-for-byte expected output.
+#
+# Data line format: <milestone><TAB><token><TAB><channel>   channel = uart | memory_log
+# Times: uart in seconds after QEMU start, memory_log in kernel seconds (in parentheses: seconds after start when the
+#        line was first seen, upper bound with about 12 s snapshot resolution).
+#
+# Notes:
+#  - The verify_ok line was printed with verification bypassed (reached_bypassed); verification was not computed.
+#  - The EL3 monitor stage entry has no UART evidence; it is confirmed by the entry PC in the trace.
+#  - early_kernel was observed only in the second memory dump (before the log ring wrapped).
+#  - The kernel prints nothing on the UART; the cause is not confirmed.
+#  - surfaceflinger and the Samsung bootchecker reboot were not reached in this run (after rootfs, out of scope).
+#
+# Times (this run): preloader_entry 0.4 s | storage_up 0.6 s | lk_entry 3.3 s | partitions 4.4 s |
+#   verify_ok 18.0 s | kernel_handoff 19.4 s | early_kernel kernel 0.0 s | partitions_up kernel 26.2 s (60.7 s) |
+#   userspace kernel 98.8 s (123.9 s) | super_mounted kernel 101.5 s (123.9 s)
+preloader_entry	PL_LOG_STORE	uart
+storage_up	[SD0] Initialized, eMMC45	uart
+lk_entry	[BLDR] jump to 0x48200000	uart
+lk_entry	[LK] segment = 0x2	uart
+partitions	[GPT_LK]Success to find valid GPT.	uart
+verify_ok	SECURE : Signature verification succeed (boot)	uart
+kernel_handoff	jump to K64	uart
+early_kernel	Linux version 4.14.186-27210951	memory_log
+early_kernel	Freeing unused kernel memory	memory_log
+early_kernel	Kernel_init_done	memory_log
+partitions_up	mmcblk0: p1 p2	memory_log
+userspace	init: init first stage started!	memory_log
+super_mounted	[libfs_mgr]Created logical partition system on device /dev/block/dm-0	memory_log
+#
+# Other observations in this run (after rootfs, for reference): "Switching root to '/system'" kernel 106.6 s,
+#   "init second stage started!" kernel 171.1 s, "Loading SELinux policy" kernel 169.7 s, "starting service 'zygote'"
+#   kernel 390.7 s. "starting service 'surfaceflinger'" and "Restarting system with command 'bootchecker'" not reached.
