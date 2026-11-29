@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * QEMU storage HCI model: Exynos UFS skeleton (UFS only; not for eMMC). A platform/sysbus
+ * MMIO controller and device that lets the real vendor driver of {{MACHINE_NAME}}
+ * (e.g. ufs-<soc>-core.ko) run.
+ *
+ * Only the shape carries over (three layers, standard UFSHCI flow). Vendor window names
+ * (phy/uni/pcs/...), window count and offsets, status words and completion values, gear
+ * and lane counts are all examples: derive them from the target driver by observation or
+ * disassembly. Underived values are {{...}} placeholders and do not compile until filled.
+ * Standard register offsets, UIC/DME opcodes and the UPIU format follow JEDEC; confirm the
+ * target follows them. BOOTWEAVER_STORAGE_IMAGE and BOOTWEAVER_STORAGE_BLOCK_SIZE are the names the export artifact uses.
+ * {{STORAGE_HCI_HEADER}} declares UfsHci, UfsHciWin, UFS_HCI_MEM_REGS and the non-static
+ * functions below. Method: rules/boot_hangs_storage.md.
+ *
+ * Layers: registers (standard + vendor windows) / transport (ring, doorbell, DMA) /
+ * device (Query, SCSI). Backing: BOOTWEAVER_STORAGE_IMAGE (disk image), BOOTWEAVER_STORAGE_BLOCK_SIZE (512 | 4096).
+ */
+#include "qemu/osdep.h"
+#include "qemu/log.h"
+#include "hw/irq.h"
+#include "system/dma.h"
+#include "{{STORAGE_HCI_HEADER}}"
+
+/* Standard UFSHCI register offsets */
+#define R_CAP  0x00
+#define R_VER  0x08
+#define R_HCE  0x34   /* host controller enable */
+#define R_HCS  0x30   /* host controller status (ready bits) */
+#define R_IS   0x20   /* interrupt status (W1C) */
+#define R_IE   0x24
+#define R_UTRLDBR 0x58 /* transfer request doorbell */
+#define R_UICCMD  0x90
+#define R_UCMDARG1 0x94
+#define R_UCMDARG3 0x9c
+/* IS bits */
+#define IS_UTRCS (1u<<0)   /* transfer complete */
+#define IS_UPMS  (1u<<4)   /* power mode complete */
+#define IS_UCCS  (1u<<10)  /* UIC command complete */
+
+/* UIC/DME opcodes (DME_SET is 0x02, not 0x12) */
+#define DME_GET 0x01
+#define DME_SET 0x02
+#define DME_PEER_GET 0x03
+#define DME_PEER_SET 0x04
+#define UIC_LINK_STARTUP 0x16
+
+static void ufs_hci_process_utrd(UfsHci *u,int slot);
+
+static void ufs_hci_raise(UfsHci *u,uint32_t bit){
+    u->reg[R_IS/4] |= bit; qemu_set_irq(u->irq,1); }
+
+/* ---- Register layer: standard ---- */
+static uint64_t ufs_hci_mem_read(void *o,hwaddr off,unsigned sz){
+    UfsHciWin *w=o; UfsHci *u=w->u;
+    switch(off){
+    case R_CAP: return {{HCI_CAP}};        /* nutrs, mcq, ...: what the driver expects */
+    case R_VER: return {{HCI_VER}};        /* e.g. 0x0300 (3.0) */
+    case R_HCS: return {{HCS_READY_VALUE}}; /* bits the driver polls for ready */
+    default: return u->reg[(off/4)%UFS_HCI_MEM_REGS];
+    }
+}
+static void ufs_hci_mem_write(void *o,hwaddr off,uint64_t v,unsigned sz){
+    UfsHciWin *w=o; UfsHci *u=w->u;
+    switch(off){
+    case R_IS:  u->reg[R_IS/4] &= ~(uint32_t)v; qemu_set_irq(u->irq,0); return; /* W1C */
+    case R_UICCMD:  ufs_hci_uiccmd(u,(uint32_t)v); return;
+    case R_UTRLDBR: ufs_hci_ring_doorbell(u,(uint32_t)v); return;
+    default: u->reg[(off/4)%UFS_HCI_MEM_REGS]=(uint32_t)v; return;
+    }
+}
+
+/* ---- Register layer: vendor windows (PHY calibration done, gear) ---- */
+uint32_t ufs_hci_vendor_val(UfsHci *u,const char *win,hwaddr off){
+    if(!strcmp(win,"{{PHY_WIN_NAME}}") && (off & 0xfff)=={{PHY_CAL_DONE_OFF}}) return {{PHY_CAL_DONE_VALUE}};
+    /* the driver reads the gear over MMIO, not UIC */
+    if(!strcmp(win,"{{UNI_WIN_NAME}}") && off=={{GEAR_OFF}}) return {{MAX_GEAR}};
+    return 0;
+}
+static uint64_t ufs_hci_vendor_read(void *o,hwaddr off,unsigned sz){
+    UfsHciWin *w=o; return ufs_hci_vendor_val(w->u,w->name,off); }
+static void ufs_hci_vendor_write(void *o,hwaddr off,uint64_t v,unsigned sz){ }
+
+/* ---- UIC/UniPro ---- */
+void ufs_hci_uiccmd(UfsHci *u,uint32_t cmd){
+    uint32_t op=cmd & 0xff;
+    if(op==UIC_LINK_STARTUP){ ufs_hci_raise(u,IS_UCCS); return; }
+    if(op==DME_GET||op==DME_PEER_GET){
+        u->reg[R_UCMDARG3/4]=ufs_hci_unipro_attr(u->reg[R_UCMDARG1/4]>>16);
+        ufs_hci_raise(u,IS_UCCS); return; }
+    if(op==DME_SET||op==DME_PEER_SET){
+        uint32_t attr=u->reg[R_UCMDARG1/4]>>16;
+        if(attr=={{PA_PWRMODE_ATTR}}){ u->reg[R_HCS/4]|=(1u<<8); /* UPMCRS */
+            ufs_hci_raise(u,IS_UPMS); }
+        ufs_hci_raise(u,IS_UCCS); return; }
+    ufs_hci_raise(u,IS_UCCS);
+}
+uint32_t ufs_hci_unipro_attr(uint32_t attr){
+    switch(attr){ case {{PA_MAXRXHSGEAR}}: return {{MAX_GEAR}};
+                  case {{PA_AVAILLANES}}:  return {{NUM_LANES}};
+                  default: return 0; }
+}
+
+/* ---- Transport: doorbell -> UTRD -> UPIU ---- */
+void ufs_hci_ring_doorbell(UfsHci *u,uint32_t slots){
+    for(int i=0;i<{{NUM_SLOTS}};i++) if(slots&(1u<<i)) ufs_hci_process_utrd(u,i);
+}
+static void ufs_hci_process_utrd(UfsHci *u,int slot){
+    uint8_t d[32];
+    dma_memory_read(&address_space_memory, {{UTRLBA}} + slot*32, d, 32, MEMTXATTRS_UNSPECIFIED);
+    /* cast to uint32_t before widening to avoid sign extension */
+    uint64_t ucd = ((uint64_t)(uint32_t)ldl_le_p(d+20)<<32) | (uint32_t)ldl_le_p(d+16);
+    uint8_t upiu[64];
+    dma_memory_read(&address_space_memory, ucd, upiu, sizeof(upiu), MEMTXATTRS_UNSPECIFIED);
+    uint8_t ttype = upiu[0] & 0x3f;
+    switch(ttype){
+    case 0x00: /* NOP OUT -> NOP_IN */ ufs_hci_reply_nop(u,ucd); break;
+    case 0x16: ufs_hci_handle_query(u,ucd,upiu); break;   /* Query */
+    case 0x01: ufs_hci_handle_scsi(u,ucd,upiu); break;    /* SCSI cmd */
+    }
+    u->reg[R_UTRLDBR/4] &= ~(1u<<slot);
+    ufs_hci_raise(u,IS_UTRCS);
+}
+
+/* ---- Device: Query / SCSI (filled by the observation loop) ---- */
+void ufs_hci_handle_query(UfsHci *u,uint64_t ucd,const uint8_t *upiu){
+    /* SET/READ FLAG fDeviceInit -> 0, READ DESCRIPTOR -> build_descriptor;
+     * response data-segment length is bytes 10-11, big-endian */
+}
+void ufs_hci_handle_scsi(UfsHci *u,uint64_t ucd,const uint8_t *upiu){
+    const uint8_t *cmd = upiu + {{CDB_OFF}};
+    uint8_t lun = cmd[2];                 /* LUN: byte 2 */
+    uint32_t edtl = (cmd[12]<<24)|(cmd[13]<<16)|(cmd[14]<<8)|cmd[15]; /* EDTL: bytes 12-15 */
+    /* INQUIRY / READ CAPACITY / READ(10/16) / WRITE -> ufs_hci_prdt_xfer */
+    (void)lun; (void)edtl;
+}
+/* ufs_hci_prdt_xfer: follow the PRDT, pread/pwrite(u->backing_fd) <-> guest RAM */
+
+/* ---- realize: map windows, open backing ---- */
+void {{MODEL_LOWER}}_ufs_realize(UfsHci *u,MemoryRegion *sys,qemu_irq irq){
+    u->irq=irq;
+    static const MemoryRegionOps std={ .read=ufs_hci_mem_read,.write=ufs_hci_mem_write,
+        .endianness=DEVICE_LITTLE_ENDIAN };
+    static const MemoryRegionOps ven={ .read=ufs_hci_vendor_read,.write=ufs_hci_vendor_write,
+        .endianness=DEVICE_LITTLE_ENDIAN };
+    /* standard window + one per vendor window the driver touches */
+    /* memory_region_init_io(&u->mem_ufs, ... &std ... ) @ {{STORAGE_HCI_BASE}} */
+    /* memory_region_init_io(&u->mem_phy, ... &ven ... ) @ base+{{PHY_WIN_OFF}}, ... */
+
+    const char *img=getenv("BOOTWEAVER_STORAGE_IMAGE");
+    /* must match the storage image GPT block size (storage_provenance.json block_size) */
+    u->lbs = getenv("BOOTWEAVER_STORAGE_BLOCK_SIZE") ? atoi(getenv("BOOTWEAVER_STORAGE_BLOCK_SIZE")) : {{LU_BLOCK_SIZE}};
+    u->backing_fd = img ? open(img,O_RDONLY) : -1;
+    if(u->backing_fd>=0){ off_t sz=lseek(u->backing_fd,0,SEEK_END); u->lu_size=sz; }
+}

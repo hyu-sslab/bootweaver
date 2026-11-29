@@ -1,0 +1,61 @@
+# ITERATIONS: history per iteration
+
+> 1 iteration = 1 change = 1 line. Never bundle changes.
+
+Last updated: {{DATE}} (iteration 0, `/bootweaver:start` setup)
+
+---
+
+## Iteration 0: setup
+
+| Item | Value |
+|---|---|
+| Model | {{MODEL}} |
+| SoC | {{SOC}} |
+| Build | {{BUILD}} |
+| Container md5 | {{MD5}} |
+| Asset size | {{SIZE}} bytes |
+| Execution goal | {{TARGET}} (bootloader / early-kernel / rootfs) |
+| Workdir | {{WORKDIR}} |
+| QEMU | 10.2.2 |
+| Started | {{DATE}} |
+
+---
+
+## Iteration history (one line per iteration)
+
+Line format:
+```
+| run N | <boot-hang signal + address> | <one change> |
+```
+
+| Iteration | Boot hang | One change |
+|---|---|---|
+| - | (before the first iteration) | INPUT.md written, workdir set up |
+
+---
+
+## Self-check (end of every iteration)
+
+An iteration is valid only if all seven pass:
+
+1. No speculative stub
+2. Every bypass documented with the four fields [Target/Reason/Method/Side effects]
+3. Every address and byte derived by disassembly or execution observation
+4. No undetermined value filled with a placeholder
+5. No point not reached written as reached
+6. Verified by trace, console or memory capture
+7. No input self-injected inside the emulator
+
+Not 7/7: the iteration is invalid; redo it.
+
+---
+
+## Final verification
+
+Provenance checks: source to console ☐ / firmware strings ☐ / receive buffer ☐
+
+Reference: chain PC trace ☐ / verification both directions ☐ / storage dual drive ☐ /
+bypass ledger four fields ☐
+
+All 3 checks pass = VERIFIED. Any failure = UNVERIFIED.

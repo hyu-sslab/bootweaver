@@ -1,0 +1,23 @@
+{
+  "env_revision": 1,
+  "qemu_version": "10.2.2",
+  "pip": {
+    "capstone": { "min": "5.0.0" },
+    "meson": { "min": "1.5.0", "optional": true },
+    "lz4": { "min": "3.0.0", "optional": true },
+    "keystone-engine": { "min": "0.9.2", "optional": true }
+  },
+  "tools": [
+    { "any_of": ["python3"], "purpose": "all scripts" },
+    { "any_of": ["ninja"], "purpose": "emulator rebuild (every iteration)" },
+    { "any_of": ["lz4", "unlz4"], "purpose": "unpack .lz4 images in the bootloader package" },
+    { "any_of": ["simg2img"], "required_from": "early-kernel", "purpose": "convert sparse AP images to raw" },
+    { "any_of": ["fdtdump", "dtc"], "required_from": "early-kernel", "purpose": "parse the DTB" }
+  ],
+  "notes": [
+    "Raise env_revision only when the environment requirements change, not with the plugin version (a QEMU rebuild takes about 18 minutes).",
+    "init builds a pristine QEMU only. Per-SoC core patches are applied at build time and are not a rebuild condition.",
+    "pip min is the lowest accepted version. capstone provides Cs, CS_ARCH_ARM/ARM64 and CS_MODE_ARM/THUMB for scripts/analysis/disassemble.py. lz4 and keystone-engine are optional: no script imports them.",
+    "A missing optional module is not a problem; an installed one below min is reported."
+  ]
+}

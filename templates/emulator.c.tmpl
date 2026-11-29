@@ -1,0 +1,308 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/*
+ * QEMU machine bootweaver-{{MODEL_LOWER}}: one bootloader container placed stage by
+ * stage. Later stages, the kernel, DTB and ramdisk are loaded by the firmware itself.
+ * Bypasses are listed in emulator/bypass_records.md.
+ *
+ * Derived values (ANALYSIS.md, boot_stages.json):
+ *   stages           {{STAGE_SUMMARY}}
+ *   reset PC         {{RESET_PC}}
+ *   has_el3          {{HAS_EL3}}   (from which vbar_el* the entry stub writes)
+ *   handoff window   {{HANDOFF_BASE}}  ({{HANDOFF_SLOT_COUNT}} slots)
+ *   boot storage      {{HCI_KIND}} @ {{HCI_BASE}}
+ */
+
+#include "qemu/osdep.h"
+#include "qapi/error.h"
+#include "qemu/error-report.h"
+#include "qemu/log.h"
+#include "qemu/units.h"
+#include "qom/object.h"
+#include "hw/sysbus.h"
+#include "hw/boards.h"
+#include "hw/qdev-core.h"
+#include "hw/loader.h"
+#include "hw/arm/boot.h"
+#include "system/reset.h"
+#include "system/system.h"
+#include "system/block-backend.h"
+#include "target/arm/cpu.h"
+#include "cpu.h"
+#include "chardev/char-fe.h"
+#include "hw/arm/machines-qom.h"
+
+#define TYPE_BOOTWEAVER_MACHINE MACHINE_TYPE_NAME("bootweaver-{{MODEL_LOWER}}")
+OBJECT_DECLARE_SIMPLE_TYPE(BootweaverState, BOOTWEAVER_MACHINE)
+
+/* ---- Memory skeleton (derived) ---- */
+#define DRAM_BASE     {{DRAM_BASE}}ULL
+#define DRAM_SIZE     ({{DRAM_SIZE_MB}}ULL * MiB)
+#define SRAM0_BASE    {{SRAM0_BASE}}ULL      /* where the first stage runs */
+#define SRAM0_SIZE    ({{SRAM0_SIZE_KB}}ULL * KiB)
+#define IRAM_BASE     {{IRAM_BASE}}ULL       /* handoff window + stage data */
+#define IRAM_SIZE     ({{IRAM_SIZE_KB}}ULL * KiB)
+
+#define RESET_PC      {{RESET_PC}}ULL
+#define HANDOFF_BASE  {{HANDOFF_BASE}}ULL
+
+#define PERI_LO_BASE  {{PERI_LO_BASE}}ULL
+#define PERI_LO_SIZE  ({{PERI_LO_SIZE_MB}}ULL * MiB)
+#define UART_BASE_OFF {{UART_BASE_OFF}}ULL   /* offset within peri_lo */
+#define UART_TX_OFF   (UART_BASE_OFF + {{UART_TX_DELTA}})
+#define UART_RX_OFF   (UART_BASE_OFF + {{UART_RX_DELTA}})
+#define UART_STAT_OFF (UART_BASE_OFF + {{UART_STAT_DELTA}})
+
+/* ---- State ---- */
+struct BootweaverState {
+    MachineState parent_obj;
+    ARMCPU *cpu;
+    MemoryRegion sram0, iram, heap_ram;
+    MemoryRegion peri_lo, peri_mid, peri_hi;
+    CharFrontend uart_chr;
+    uint8_t  rx[256];
+    unsigned rx_head, rx_tail, rx_count;
+    uint64_t rx_served, rx_empty, rx_polls;
+    BlockBackend *storage;                /* the synthesised boot storage */
+};
+
+static BootweaverState *g_state;
+
+/* ---- UART ---- */
+
+static int uart_can_receive(void *opaque) {
+    BootweaverState *s = opaque;
+    return sizeof(s->rx) - s->rx_count;
+}
+static void uart_receive(void *opaque, const uint8_t *buf, int sz) {
+    BootweaverState *s = opaque;
+    for (int i = 0; i < sz && s->rx_count < sizeof(s->rx); i++) {
+        s->rx[s->rx_head] = buf[i];
+        s->rx_head = (s->rx_head + 1) % sizeof(s->rx);
+        s->rx_count++;
+    }
+}
+/* rx[] is filled only by uart_receive (the external harness); the receive_buffer
+ * provenance check fails any other writer.
+ *
+ * Reported on stderr, never on the console. Single-letter keys keep the literal
+ * below the substring length the source_to_console check compares.
+ *   s = bytes handed to the firmware   e = reads that found the buffer empty
+ *   p = status-register polls          q = bytes still queued */
+static void bootweaver_rx_report(BootweaverState *s) {
+    info_report("BOOTWEAVER-RX s=%" PRIu64 " e=%" PRIu64 " p=%" PRIu64 " q=%u",
+                s->rx_served, s->rx_empty, s->rx_polls, s->rx_count);
+}
+
+static uint64_t peri_lo_read(void *opaque, hwaddr off, unsigned sz) {
+    BootweaverState *s = opaque;
+    if (off == UART_STAT_OFF) {
+        uint64_t st = {{UART_STAT_IDLE}};
+        if (s->rx_count > 0) st |= {{UART_STAT_RXREADY}};
+        s->rx_polls++;
+        if (s->rx_polls == 1 || (s->rx_polls & 0xfffffULL) == 0) bootweaver_rx_report(s);
+        return st;
+    }
+    if (off == UART_RX_OFF) {
+        if (s->rx_count > 0) {
+            uint8_t b = s->rx[s->rx_tail];
+            s->rx_tail = (s->rx_tail + 1) % sizeof(s->rx);
+            s->rx_count--;
+            s->rx_served++;
+            /* After can_receive returned 0, QEMU stops feeding the chardev
+             * until accept_input is called. */
+            qemu_chr_fe_accept_input(&s->uart_chr);
+            if (s->rx_count == 0) bootweaver_rx_report(s);
+            return b;
+        }
+        s->rx_empty++;
+        if (s->rx_empty == 1 || (s->rx_empty & 0xffffULL) == 0) bootweaver_rx_report(s);
+        return 0;
+    }
+    /* {{PERI_READ_BLOCK}}
+     * One case per register the firmware polls, returning only the bit it waits
+     * for. Never 0xFFFFFFFF as a catch-all. */
+    return 0;
+}
+
+static void peri_lo_write(void *opaque, hwaddr off, uint64_t val, unsigned sz) {
+    BootweaverState *s = opaque;
+    if (off == UART_TX_OFF) {
+        /* The only console write in this file; the source_to_console check
+         * fails on a second call site. */
+        uint8_t b = val & 0xff;
+        qemu_chr_fe_write_all(&s->uart_chr, &b, 1);
+        return;
+    }
+    /* {{PERI_WRITE_BLOCK}} - absorb, or record what a later read must answer. */
+}
+
+static const MemoryRegionOps peri_lo_ops = {
+    .read = peri_lo_read, .write = peri_lo_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8 },
+    .impl  = { .min_access_size = 1, .max_access_size = 4 },
+};
+
+/* ---- Stage placement ---- */
+
+typedef struct { const char *name; uint64_t file_off, size, load_va; } StagePlace;
+
+/* Executable stages from boot_stages.json in chain order; `encrypted` stages are
+ * not listed. */
+static const StagePlace stages[] = {
+    /* {{STAGE_TABLE_BLOCK}}
+     * { "bl1", 0x0, 0x5000, 0x00000000ULL },  ... */
+};
+
+/* Write through the RAM region pointer: cpu_physical_memory_write can leave the
+ * TCG translation cache stale, so patched code would keep executing old bytes. */
+static uint8_t *host_for(BootweaverState *s, MachineState *ms, uint64_t va, uint64_t len) {
+    struct { MemoryRegion *mr; uint64_t base, size; } regions[] = {
+        { ms->ram,   DRAM_BASE,  DRAM_SIZE  },
+        { &s->sram0, SRAM0_BASE, SRAM0_SIZE },
+        { &s->iram,  IRAM_BASE,  IRAM_SIZE  },
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(regions); i++) {
+        if (va >= regions[i].base && va + len <= regions[i].base + regions[i].size) {
+            return memory_region_get_ram_ptr(regions[i].mr) + (va - regions[i].base);
+        }
+    }
+    return NULL;
+}
+
+static void place_stages(BootweaverState *s, MachineState *ms) {
+    if (!ms->kernel_filename) {
+        error_report("no container given (-kernel <container.bin>)"); exit(1);
+    }
+    FILE *f = fopen(ms->kernel_filename, "rb");
+    if (!f) { error_report("cannot open '%s'", ms->kernel_filename); exit(1); }
+    fseek(f, 0, SEEK_END); long total = ftell(f); fseek(f, 0, SEEK_SET);
+    if (total <= 0) { error_report("empty container"); exit(1); }
+    uint8_t *buf = g_malloc0(total);
+    if (fread(buf, 1, total, f) != (size_t)total) { error_report("short read"); exit(1); }
+    fclose(f);
+
+    for (size_t i = 0; i < ARRAY_SIZE(stages); i++) {
+        const StagePlace *st = &stages[i];
+        if (st->file_off + st->size > (uint64_t)total) {
+            error_report("stage %s runs past the container", st->name); exit(1);
+        }
+        uint8_t *dst = host_for(s, ms, st->load_va, st->size);
+        if (!dst) {
+            error_report("stage %s: no RAM region covers 0x%" PRIx64,
+                         st->name, st->load_va);
+            exit(1);
+        }
+        memcpy(dst, buf + st->file_off, st->size);
+        info_report("bootweaver: stage %zu/%zu placed at 0x%" PRIx64 " (%" PRIu64 " bytes)",
+                    i + 1, ARRAY_SIZE(stages), st->load_va, st->size);
+    }
+    g_free(buf);
+
+    /* {{HANDOFF_STUBS_BLOCK}}
+     * Supply what the boot ROM leaves the first stage. For each slot the firmware
+     * calls, emit a routine into scratch RAM and store its address in the slot:
+     *     mov w0, #<value the caller checks>   (0x52800000 | (v << 5))
+     *     ret                                  (0xD65F03C0)
+     * Derive the value from the call site's test. Each slot is a bypass record.
+     * Data slots (work-buffer pointer, sizes) are plain writes. */
+
+    /* {{SKIP_REDIRECT_BLOCK}}
+     * For each encrypted stage: redirect the previous stage's branch to the next
+     * executable stage's entry, after confirming the original 4 bytes. Each
+     * redirect is a bypass record. Do not synthesise values the skipped stage
+     * would have written. */
+}
+
+/* ---- EL3 / SMC ---- */
+
+/* {{SMC_HANDLER_BLOCK}}
+ * One case per function id the firmware issues. PSCI goes to
+ * arm_handle_psci_call; SiP/vendor ids answer what the caller checks. Unhandled
+ * ids return SMCCC NOT_SUPPORTED. */
+
+/* ---- CPU reset ---- */
+static void cpu_reset_hook(void *opaque) {
+    ARMCPU *cpu = opaque;
+    CPUState *cs = CPU(cpu);
+    cpu_reset(cs);
+    /* First-stage entry from boot_stages.json, not the load address (offset 0 is
+     * the container header). */
+    cpu_set_pc(cs, (vaddr)RESET_PC);
+    CPUARMState *env = &cpu->env;
+    env->cp15.sctlr_el[1] = 0;
+    env->cp15.sctlr_el[2] = 0;
+    env->cp15.cpacr_el1 = 0x300000ULL;
+    /* {{RESET_STATE_BLOCK}} - only registers the first stage reads before writing. */
+}
+
+/* ---- Machine init ---- */
+static void bootweaver_init(MachineState *ms) {
+    BootweaverState *s = BOOTWEAVER_MACHINE(ms);
+    MemoryRegion *sysmem = get_system_memory();
+    g_state = s;
+
+    Object *cpuobj = object_new(ms->cpu_type);
+    /* has_el3 follows the vbar_el* the first stage's entry stub writes. */
+    object_property_set_bool(cpuobj, "has_el3", {{HAS_EL3}}, &error_fatal);
+    object_property_set_bool(cpuobj, "has_el2", {{HAS_EL2}}, &error_fatal);
+    qdev_realize(DEVICE(cpuobj), NULL, &error_fatal);
+    s->cpu = ARM_CPU(cpuobj);
+
+    memory_region_add_subregion(sysmem, DRAM_BASE, ms->ram);
+
+    memory_region_init_ram(&s->sram0, NULL, "bootweaver.sram0", SRAM0_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, SRAM0_BASE, &s->sram0);
+    memory_region_init_ram(&s->iram, NULL, "bootweaver.iram", IRAM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, IRAM_BASE, &s->iram);
+
+    memory_region_init_io(&s->peri_lo, NULL, &peri_lo_ops, s,
+                          "bootweaver.peri_lo", PERI_LO_SIZE);
+    memory_region_add_subregion(sysmem, PERI_LO_BASE, &s->peri_lo);
+    /* {{PERI_REGIONS_BLOCK}} - one region per window the firmware touches, added
+     * as iterations observe them. */
+
+    if (serial_hd(0)) {
+        qemu_chr_fe_init(&s->uart_chr, serial_hd(0), &error_abort);
+        qemu_chr_fe_set_handlers(&s->uart_chr, uart_can_receive,
+                                 uart_receive, NULL, NULL, s, NULL, true);
+    }
+
+    /* {{STORAGE_BLOCK}}
+     * Boot storage from templates/ufs_controller.c.tmpl. The bootloader and the
+     * kernel must both work through the same controller model.
+     *   s->storage = blk_by_name("storage");   (run_emulator.sh attaches it as -drive) */
+
+    place_stages(s, ms);
+    qemu_register_reset(cpu_reset_hook, s->cpu);
+}
+
+static const char * const bootweaver_valid_cpu_types[] = {
+    ARM_CPU_TYPE_NAME("{{CPU_TYPE}}"), NULL,
+};
+
+static void bootweaver_class_init(ObjectClass *oc, const void *data) {
+    MachineClass *mc = MACHINE_CLASS(oc);
+    mc->desc = "{{MODEL}} unified chain (auto-generated by bootweaver)";
+    mc->init = bootweaver_init;
+    mc->max_cpus = {{SMP}};
+    mc->min_cpus = 1;
+    mc->default_cpus = {{SMP}};
+    mc->default_cpu_type = ARM_CPU_TYPE_NAME("{{CPU_TYPE}}");
+    mc->valid_cpu_types = bootweaver_valid_cpu_types;
+    mc->default_ram_size = DRAM_SIZE;
+    mc->default_ram_id = "bootweaver.dram";
+}
+
+static const TypeInfo bootweaver_info = {
+    .name = TYPE_BOOTWEAVER_MACHINE,
+    .parent = TYPE_MACHINE,
+    .instance_size = sizeof(BootweaverState),
+    .class_init = bootweaver_class_init,
+    /* Required on QEMU 10.2.2, or `-M <name>` cannot find the type
+     * (declared in hw/arm/machines-qom.h). */
+    .interfaces = arm_aarch64_machine_interfaces,
+};
+
+static void bootweaver_register(void) { type_register_static(&bootweaver_info); }
+type_init(bootweaver_register)
