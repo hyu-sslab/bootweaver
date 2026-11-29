@@ -1,0 +1,99 @@
+# rules/repair_rules.yaml - maps each boot hang to the fixer that owns it.
+# fault-classifier ranks the owners listed here; a boot hang not listed goes to firmware-analyzer.
+# Adding a fixer also needs its agent file and an entry in KNOWN_FIXERS (workflows/orchestration.js).
+
+version: 1
+
+fixers:
+  machine-file-fixer:
+    description: RAM and MMIO mappings, device status responses, storage controller and storage image
+    handles:
+      - data_abort_unmapped
+      - infinite_poll
+      - unmapped_mmio
+      - qemu_abort
+      - poll_stall
+      - desc_addr_corrupt
+      - prdt_stride
+      - is_bit_layout
+      - query_upiu_overwrite
+      - sparse_super_gpt
+      - pwrmode_timeout
+      - gear_source
+      - upiu_field_off
+      - block_size
+      - vendor_telemetry_null
+      # The storage is modelled in the unified flow, so a missing partition table
+      # or key store is a defect in what we synthesised - not a track boundary.
+      - partition_table_unavailable
+      - keystore_partition_missing
+      # eMMC (MSDC) controller walls: the "eMMC controller" section of
+      # rules/boot_hangs_storage.md. mmc_partition_scan_failed is the downstream
+      # symptom that points back at them (rules/boot_hangs_mediatek.md).
+      - emmc_sd_probe_answered
+      - emmc_36bit_addr
+      - emmc_wp_group
+      - msdc_dma_rerun
+      - msdc_basic_len
+      - msdc_write_lost
+      - mmc_partition_scan_failed
+    boot_hangs: [rules/boot_hangs.md, rules/boot_hangs_storage.md]
+    tools: [fdtdump, readelf, objdump, capstone, build_storage_image.py]
+    edits: [emulator.c, ufs_controller.c, build_storage_image.py]
+
+  boot-flow-fixer:
+    description: SMC and PSCI responses, CPU reset state, the console path, bounded guest patches, verified boot
+    handles: [smc_undef, psci_suspend, hvc_pkvm, fpu_trap, cpu_cluster_mpidr,
+              null_ret, console_silent, shell_exit_early, shell_mode_gate,
+              handoff_slot_missing, stage_handoff_missing,
+              handoff_slot_empty, boot_info_word_missing, download_mode_entry,
+              avb_verify_fail, rollback_index_unavailable]
+    boot_hangs: [rules/boot_hangs.md]
+    tools: [capstone, avbtool, build_storage_image.py]
+    edits: [emulator.c, build_storage_image.py]
+
+  early-kernel-fixer:
+    description: device tree, interrupt configuration, kernel .text patches, rootfs path
+    handles: [kernel_check, kernel_oops, gic_ppi, irq_edge_level, rootfs_mount,
+              coprocessor_ipi_timeout, softdog_expired]
+    boot_hangs: [rules/boot_hangs.md, rules/kernel_checks.md, rules/boot_hangs_storage.md]
+    tools: [capstone, fdtdump, patch_kernel.py]
+    edits: [emulator.c, ufs_controller.c, patch_kernel.py]
+
+# No owner, or every asked fixer declined -> firmware-analyzer derives it again.
+unmapped_policy: escalate_to_firmware_analyzer
+
+# Named faults that belong to no fixer because they are not about the firmware.
+# Ranking one would spend an iteration repairing a fault that does not exist.
+#   harness_input_starved  the gate polled the console and read none of our bytes,
+#                          so the surface was never offered its input. The workflow
+#                          re-runs the iteration; if it persists, the gate's derived
+#                          contiguous / empty_poll_budget are what to question.
+#   partition_table_unavailable
+#                          downstream failure (environment, panel, modem, next
+#                          stage) follows from that one fact. The workflow records
+not_firmware: [harness_input_starved]
+
+# --- Build-layer boot hangs --------------------------------------------
+# A fixer changes one place in sources that exist; it cannot change a premise the
+# emulator was BUILT on. Ranking one here would spend an iteration producing a band-aid
+# that changes nothing, which is what a run of identical execution states looks like.
+# These route to `supervisor` -> rebuild with a concrete premise correction, and
+# `boot_stages.json` is the record of the premises to correct.
+#   stage_entry_el_mismatch  the stage was entered at an exception level it was
+#                            not built for. Derive the level from which vbar_el*
+#                            the stage's OWN entry stub writes - never default.
+#   stage_decrypt_blocked    the run reached a decrypt routine for a stage that
+#                            cannot execute here. The skip redirect is missing or
+#                            points at the wrong stage.
+#   gic_redistributor_order  the CPU that runs the EL3 monitor was not created
+#                            first, so the interrupt controller's frame for it
+#                            is never set up and the kernel has no tick. The
+#                            premise is the emulator's CPU creation order
+#                            (rules/boot_hangs_mediatek.md).
+build_layer: [stage_entry_el_mismatch, stage_decrypt_blocked, gic_redistributor_order]
+
+# Named on purpose with NO owner: guest_reset_after_jump is a hypothesis
+# (rules/boot_hangs_mediatek.md). Listing it here would send a fixer to repair
+# a cause nobody has established; it goes to firmware-analyzer for derivation.
+

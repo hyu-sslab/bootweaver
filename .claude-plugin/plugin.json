@@ -1,0 +1,21 @@
+{
+  "name": "bootweaver",
+  "description": "Runs smartphone bootloaders on QEMU as the original binaries, from the first boot stage to early kernel execution. LLM agents repair boot hangs one iteration at a time; three provenance checks verify the console came from the firmware.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Anonymous Authors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "qemu",
+    "emulation",
+    "firmware-analysis",
+    "reverse-engineering",
+    "bootloader",
+    "kernel",
+    "android",
+    "arm64",
+    "exynos",
+    "mediatek"
+  ]
+}
