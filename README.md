@@ -1,98 +1,128 @@
 # BootWeaver
 
-BootWeaver is the Claude Code plugin described in *BootWeaver: Emulating Smartphone Bootloaders with LLM Agents*. It
-loads a smartphone bootloader container into QEMU and runs the original binaries from the first boot stage through
-the kernel handoff to early kernel execution. Each later stage is loaded by the firmware itself. LLM agents repair
-boot hangs one iteration at a time, and every difference from real hardware is recorded as a bypass. Three provenance
-checks then confirm that the console output came from the firmware and not from the emulator.
+Claude Code plugin for *BootWeaver: Emulating Smartphone Bootloaders with LLM Agents*.
+
+- Runs the original smartphone bootloader binaries on QEMU, from the first boot stage to early kernel execution.
+- The firmware loads every later stage itself; no `-kernel` shortcut is used.
+- LLM agents repair one boot hang per iteration, and every difference from real hardware is recorded as a bypass.
+- Three provenance checks confirm that the console output came from the firmware, not from the emulator.
+
+## How it works
 
 ```
-Firmware Analyzer -> Orchestration (Supervisor, Fault Classifier)
-                  -> Machine-File Fixer | Boot-Flow Fixer | Early-Kernel Fixer   (one repair per iteration)
-                  -> Verifier (source to console, firmware strings, receive buffer)
+analyze → build → (run → classify → repair)* → verify → export
 ```
+
+| Component | Role |
+|---|---|
+| Firmware Analyzer | Derives boot stages, load addresses, entry points and boot hangs |
+| Orchestration | Supervisor routes each iteration; Fault Classifier names the boot hang |
+| Fixers | Machine-File, Boot-Flow and Early-Kernel Fixer; one bounded repair per iteration |
+| Verifier | Provenance checks: source to console, firmware strings, receive buffer |
 
 ## Requirements
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) with plugin support (the `start` command runs the
-  plugin's `orchestration` workflow)
-- Linux or WSL2 (the QEMU 10.2.2 build runs there)
-- `python3`, `ninja`, `dtc`, `lz4`, `simg2img`; `/bootweaver:init` installs what is missing
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) with plugin support
+- Linux or WSL2 for the QEMU 10.2.2 build
+- `python3`, `ninja`, `dtc`, `lz4`, `simg2img` (`/bootweaver:init` installs what is missing)
+- Your own firmware package, for example `BL_*.tar.md5` and `AP_*.tar.md5` (none is included)
 
-Firmware is not included. Bring your own bootloader package (for example `BL_*.tar.md5` and `AP_*.tar.md5`).
+## Quick start
 
-## Installation and usage
+1. Add the marketplace.
 
 ```
 /plugin marketplace add hyu-sslab/bootweaver
+```
+
+2. Install the plugin.
+
+```
 /plugin install bootweaver@bootweaver
-/bootweaver:init                                    # once: environment and QEMU 10.2.2 build (about 18 minutes)
 ```
 
+3. Build the environment once (about 18 minutes).
+
 ```
-/bootweaver:start early-kernel --firmware <path>    # without --firmware, reads bootweaver/inbox/
-/bootweaver:status                                  # goal, iterations, reached point, verdict, stop reason
-/bootweaver:export                                  # emulator, evidence and applied changes as an artifact
+/bootweaver:init
 ```
 
-`start` runs autonomously and resumes an existing workspace. When it stops with a `BLOCKED_*` code, the message names
-the next action; the stop is recorded in `RESUME.md` and running `start` again continues from there.
+4. Run a firmware. Without `--firmware`, the newest entry in `bootweaver/inbox/` is used.
 
-| Execution goal | Reached when |
+```
+/bootweaver:start early-kernel --firmware <path>
+```
+
+## Commands
+
+| Command | Purpose |
 |---|---|
-| `bootloader` | every runnable boot stage is entered |
-| `early-kernel` (default) | the bootloader hands off to the kernel and a line only the kernel can print is observed |
-| `rootfs` | the kernel mounts the root file system |
+| `/bootweaver:init` | Check the environment, install dependencies and build QEMU |
+| `/bootweaver:start [goal] [--firmware <path>]` | Run a firmware, or resume its workspace |
+| `/bootweaver:status` | Show goal, iterations, reached point, verdict and stop reason |
+| `/bootweaver:export` | Package the emulator, the evidence and the applied changes |
+
+| Goal | Reached when |
+|---|---|
+| `bootloader` | Every runnable boot stage is entered |
+| `early-kernel` (default) | The bootloader hands off to the kernel and a kernel-only line is observed |
+| `rootfs` | The kernel mounts the root file system |
+
+- `start` runs autonomously, without questions.
+- A `BLOCKED_*` stop prints the next action and writes `RESUME.md`; running `start` again continues from there.
 
 ## Results
 
-`RESULT.md` in the workspace summarises the goal, the reached points (`kernel_handoff`, `early_kernel`) with their
-evidence, the provenance verdict with the number of verification bypasses, the applied substitutions, patches and
-bypasses, and the command to reproduce the run.
+`RESULT.md` in the workspace summarizes:
+
+- the goal and the reached points (`kernel_handoff`, `early_kernel`) with their evidence
+- the provenance verdict and the number of verification bypasses
+- the applied substitutions, patches and bypasses
+- the command that reproduces the run
+
+Verification bypasses are always counted in the verdict:
+
+```
+VERIFIED (provenance checks passed) · N verification bypasses
+```
 
 ```
 bootweaver/
-  inbox/                     firmware to run
+  inbox/                        firmware to run
   workspaces/<model>_<build>/
-    RESULT.md                summary of the run
-    firmware/ unpacked/      input package and its extracted images
-    bootloader/              bootloader stages selected for the run
-    INPUT.md                 input slots and their basis
-    ANALYSIS.md              firmware analysis and boot hangs (append-only)
-    ITERATIONS.md            one line per iteration
-    JOURNAL.md               session history
-    VERIFICATION.md          verifier verdict
-    COST.md                  time and token cost
-    RESUME.md                handoff after a stop
-    execution_state.json     last execution state
-    execution_record.json    last iteration's record
-    provenance_report.json   provenance checks and verification-bypass report
-    boot_stages.json         derived boot stages, load addresses and entry points
-    emulator/                emulator source and bypass_records.md
-    logs/ notes/ storage/    console and kernel logs, notes, storage image
-    artifact/                reproduction artifact
-  artifacts/                 exported artifacts
+    RESULT.md                   run summary
+    ANALYSIS.md                 firmware analysis and boot hangs
+    ITERATIONS.md               one line per iteration
+    VERIFICATION.md             verifier verdict
+    RESUME.md                   handoff after a stop
+    emulator/                   emulator source and bypass_records.md
+    logs/                       console and kernel logs
+  artifacts/                    exported artifacts
 ```
 
-Verification bypasses are reported, never hidden: a run that reached `verify_ok` only by changing the firmware's
-verification result reads `VERIFIED (provenance checks passed) · N verification bypasses`. Use the plugin only on
-firmware you are entitled to analyse.
+## Supported SoCs
 
-Exynos is the reference SoC family; MediaTek is supported. `examples/` holds two reference emulators
-(SM-S921N on Exynos 2400, SM-A136U on MT6833); their values are not reusable on other firmware.
+- Exynos (reference family) and MediaTek
+- Reference emulators: `examples/s921n-exynos2400`, `examples/a136u-mt6833` (their values do not carry over to other firmware)
 
 ## Development
 
-```
-make test         # test suite with a fake QEMU; no firmware needed
-make test-full    # also runs the mutated-workflow checks (slow)
-make lint         # ruff, shellcheck, workflow syntax, py_compile
-```
+| Command | Runs |
+|---|---|
+| `make test` | Test suite against a fake QEMU; no firmware needed |
+| `make test-full` | Test suite plus the mutated-workflow checks (slow) |
+| `make lint` | ruff, shellcheck, workflow syntax, py_compile |
+
+## Responsible use
+
+Use BootWeaver only on firmware you are entitled to analyze.
 
 ## License
 
-MIT (see [LICENSE](LICENSE)). Code linked into QEMU (`templates/*.c.tmpl`, `examples/*/emulator.c`,
-`scripts/build/patch_qemu.py`) is GPL-2.0-or-later.
+- MIT ([LICENSE](LICENSE))
+- GPL-2.0-or-later for code linked into QEMU: `templates/*.c.tmpl`, `examples/*/emulator.c`, `scripts/build/patch_qemu.py`
+
+## Citation
 
 ```bibtex
 @misc{bootweaver,

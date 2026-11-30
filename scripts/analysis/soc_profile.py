@@ -12,13 +12,11 @@ import sys
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib",)]
-from common import PLUGIN_ROOT, profile_list, profile_path, profile_scalar  # noqa: E402
+from common import PLUGIN_ROOT, profile_list, profile_path, profile_scalar, profile_top_key  # noqa: E402
 
 ROOT = str(PLUGIN_ROOT)
 FAMILY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 RE_BOOT_HANGS = re.compile(r"^boot_hangs:[ \t]*\[(.*?)\][ \t]*(?:#.*)?$", re.M)
-RE_RUNBOOK = re.compile(r"^runbook:[ \t]*(.*?)[ \t]*$", re.M)
-RE_NAME = re.compile(r"^name:[ \t]*(.*?)[ \t]*$", re.M)
 
 
 def parse_profile(text: str) -> tuple[str, list[str], str]:
@@ -26,10 +24,10 @@ def parse_profile(text: str) -> tuple[str, list[str], str]:
     text = text.replace("\r\n", "\n")
     match = RE_BOOT_HANGS.search(text)
     knowledge = profile_list(match.group(1)) if match else []
-    match = RE_RUNBOOK.search(text)
-    runbook = profile_scalar(match.group(1)) if match else ""
-    match = RE_NAME.search(text)
-    name = profile_scalar(match.group(1)) if match else ""
+    raw = profile_top_key(text, "runbook")
+    runbook = profile_scalar(raw) if raw is not None else ""
+    raw = profile_top_key(text, "name")
+    name = profile_scalar(raw) if raw is not None else ""
     return name, knowledge, runbook
 
 

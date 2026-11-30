@@ -14,6 +14,10 @@ import os
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib",)]
+from common import append_jsonl  # noqa: E402
 
 STREAMS = {
     "metric": "metrics.jsonl",
@@ -109,8 +113,7 @@ def append(workdir, stream, fields):
 
     os.makedirs(workdir, exist_ok=True)
     path = os.path.join(workdir, STREAMS[stream])
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    append_jsonl(path, record)
     print(f"record: {STREAMS[stream]} <- {json.dumps(record, ensure_ascii=False)}")
 
 

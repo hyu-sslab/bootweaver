@@ -3,8 +3,13 @@
  * QEMU machine bootweaver-s921n-v2 (SM-S921N, Exynos 2400). Reference example: the values
  * belong to this firmware build and are not borrowable.
  *
- * Places the full BL3 (sboot_bl3.bin, 8 MB) at 0x90000000 and relocates the shell command
- * table so the bootloader's own "help" command runs.
+ * Bring-up reference only; it does not pass the receive-buffer provenance check:
+ *  - it loads the BL3 stage directly (-kernel sboot_bl3.bin, 8 MB) at 0x90000000 instead of
+ *    running the earlier boot stages;
+ *  - it seeds its own receive buffer with "help\r" (rx_seed), so the console input is created
+ *    by the machine, not supplied from outside.
+ *
+ * It also relocates the shell command table so the bootloader's shell can dispatch "help".
  *   BL3 link address 0xF467D000, load address 0x90000000, RELOC_DELTA 0x9B983000 (32-bit add)
  *   command table 0x90394DB8 (19 entries x 0x20), list head 0x908A1270 (read by exec_command)
  *   UART 0x10840000 (Exynos UTRSTAT/UTXH/URXH, RX from the chardev)
@@ -211,9 +216,6 @@ static void v2_apply_patches(uint8_t *ram, hwaddr base) {
         wr32(ram, base, stub_addrs[i],     0x52800000); /* MOV W0, #0 */
         wr32(ram, base, stub_addrs[i] + 4, 0xD65F03C0); /* RET */
     }
-
-    /* UFCON: enable FIFO so RX works (BL3 doesn't initialize it in our env). */
-    /* (UART model handles FIFO behavior; this is for any BL3 readback.) */
 
     /* Timer conversion constants @ 0x905EE398 (used by get_timer_ms). */
     wr64(ram, base, 0x905EE398, 0x0002854700028547ULL);

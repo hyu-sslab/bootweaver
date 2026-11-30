@@ -5,10 +5,9 @@
 > **Known defects of this copy.** The original (after the `---` below) is left as it was. These are the defects to know
 > when reading it.
 >
-> 1. **#65 is damaged.** A field was cut while converting a tabular document: "Reason" stops at `RMR(AA64`, and the
->    following `RR) + WFI` and "QEMU cannot switch one CPU between AArch32 and AArch64" landed in "Side effects". The
->    real reason and side effects of this entry cannot be recovered from the original above. For the handoff, read
->    `handoff_tick` in `emulator.c` and the comment above it.
+> 1. **#65 is truncated.** "Reason" stops at `RMR(AA64`; the rest (`RR) + WFI`, "QEMU cannot switch one CPU between
+>    AArch32 and AArch64") is in "Side effects". The real reason and side effects of this entry are not
+>    recoverable. For the handoff, read `handoff_tick` in `emulator.c` and the comment above it.
 > 2. **22 entries have Side effects "(none recorded)":** #40, #50~#53, #54, #58, #62, #63, #66, #68, #74, #77, #78,
 >    #79, #80, #84, #86, #98, #100, #111, #113, #114, #119, #128. Side effects missing from the original record were
 >    left empty rather than made up; under the bypass-record rule ("Side effects is the first thing consulted
@@ -23,8 +22,8 @@
 > 6. **It contains verification bypasses** (e.g. #36 DXCC queue handshake only, #55, #89 OEM digest compare, #90
 >    `avb_safe_memcmp` always "equal", #121·#122·#125·#126 lock state, verification state, verity handling). The
 >    `verify_ok` of this emulator is `reached_bypassed`.
-> 7. **Some entries have an unverified cause** (mark X): re-verify first #114·#117·#118 (CFQ patch; the earlier run admitted
->    the cause may have been an eMMC DMA model error, but it was never reverted and re-verified), #61·#62 (header copy
+> 7. **Some entries have an unverified cause** (mark X): re-verify first #114·#117·#118 (CFQ patch; the cause may be an eMMC
+>    DMA model error and was not re-verified), #61·#62 (header copy
 >    length, secure heap), #59·#92 (the SSPM and spmfw images were in the package but judged "absent"), #88 (turned out
 >    not to be the cause).
 > 8. **The fuse value 0 has no entry in the ledger.** Because the value is 0, `[LIB] NS-CHIP` and `[SBC] sbc_en = 0`
@@ -35,8 +34,7 @@
 
 # Bypass records — v2 emulator (#30~#130)
 
-Format: Target / Reason / Method / Side effects. The numbers match the §3 table of `notes/PRELOADER_V2_BRINGUP.md`.
-v1 (load base 0x200f10, #1~#29) is void as a by-product of the +0x600 offset and is kept in `bypasses_v1_archive.md`.
+Format: Target / Reason / Method / Side effects. Numbers #1-#29 are not used.
 Methods and side effects missing from the original record were not made up and are left as "(none recorded)" (22
 places).
 

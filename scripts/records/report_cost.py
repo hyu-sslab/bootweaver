@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib", "run")]
-from common import read_json, read_jsonl  # noqa: E402
+from common import read_json, read_jsonl, write_json  # noqa: E402
 from stop_conditions import execution_state  # noqa: E402
 
 PHASE_ORDER = ["Start", "Analyze", "Build", "Repair", "Run", "Verify", "Export"]
@@ -753,8 +753,7 @@ def main() -> int:
     json_path = os.path.join(args.workdir, "analysis.json")
     with open(report_path, "w", encoding="utf-8") as handle:
         handle.write(render(data))
-    with open(json_path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2)
+    write_json(json_path, data)
     print(json.dumps({
         "analysis_md": report_path,
         "analysis_json": json_path,

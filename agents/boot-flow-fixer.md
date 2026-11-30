@@ -198,11 +198,9 @@ the first step that is honestly possible:
 
 Every (b) change must carry **all** of these:
 
-- a `emulator/bypass_records.md` entry with Target / Reason / Method / **Side effects** - the Side effects field names what
-  is no longer verified (never empty, never `(none recorded)`), a heading `#<id>`, and the
-  optional line `- Meta: kind=P; mark=F; scope=A; derivation=semi` with **mark F** (verification forged
-  or neutralised)
-- a patch-table row tagged `/* bypass:<id> */` for each patch, one row per entry
+- the shared bypass record (rule 4): Target / Reason / Method / **Side effects** - the Side effects field names what
+  is no longer verified (never `(none recorded)`) - with **mark F** (verification forged or neutralised) in
+  the line `- Meta: kind=P; mark=F; scope=A; derivation=semi`
 - the negative test stays possible: do not touch the way the corrupted-image run is made.
   A stubbed verification answers "same" to everything, so **a corrupted image that still
   passes is the expected consequence** here, and it must be reported as the proof that

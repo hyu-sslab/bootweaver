@@ -159,8 +159,8 @@ Then read the JSON back and confirm each stage against the binary:
   encrypted either** (no skip plan), and the candidates are in `base.candidates`
   with the anchors that were rejected, and why, in `base.rejected_anchors`. Find a
   literal anchor yourself or report the base as undetermined. A candidate base costs a
-  rebuild when it turns out wrong, and pointer containment alone has already
-  picked a wrong base on real firmware.
+  rebuild when it turns out wrong, and pointer containment alone can pick a
+  wrong base.
 - Copy `container.evidence` and `base.anchors` / `candidates` into `ANALYSIS.md`: a value that stays in your answer reaches nobody.
 - The anchor test: convert an in-image pointer (a BSS or stack literal) to a file
   offset and check it lands exactly where the file's zero padding begins.
@@ -219,10 +219,8 @@ what the family key removes.
 | `generic`, or any family nobody measured | **no yardstick.** Only the image's own container header can say anything |
 
 Each set was measured on **one** bootloader of its family; `CARVE_YARDSTICKS` in
-`scripts/analysis/disassemble.py` is the definition and this table only mirrors it. Leaving `--family` out
-keeps the old behaviour (the architecture picks the set: every arm64 image is judged by the
-S-Boot one) and prints no `family:` line and no warning - so an output without a `family:` line means
-the flag was missing, run it again.
+`scripts/analysis/disassemble.py` is the definition and this table only mirrors it. Always pass `--family`;
+an output without a `family:` line means the flag was missing, so run it again.
 
 `carve_check` also reads the image's **own container header**: when a recognised header
 (a payload size field, or the length a GFH block declares) is confirmed and the file holds

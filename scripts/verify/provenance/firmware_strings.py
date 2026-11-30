@@ -1,12 +1,13 @@
 """Firmware-strings check: fixed console strings must exist inside the firmware images."""
 import collections
 import glob
-import json
 import mmap
 import os
 import re
 import time
 import zlib
+
+from common import read_json
 
 from .c_lexer import ScanTimeout
 from .guest_console import LINE_SPLIT
@@ -100,13 +101,6 @@ def load_storage_kinds(workdir, provenance=None, manifest=None):
                 cur["kind"] = str(kind)
             if source:
                 cur["source"] = source
-
-    def read_json(path):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                return json.load(fh)
-        except (OSError, ValueError):
-            return None
 
     mpath = manifest or os.path.join(workdir, "storage_layout.json")
     if os.path.isfile(mpath):

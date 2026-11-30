@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib", "verify")]
 import check_provenance as checks  # noqa: E402
-from common import parse_int  # noqa: E402
+from common import read_json, stage_entry_pc, write_json  # noqa: E402
 
 BYPASS_FIELDS = {
     "Target": r"Target",
@@ -114,11 +114,6 @@ def check_bypass(workdir, strict=False, ledger=None):
     return True, f"{os.path.basename(path)}: {entries} bypasses, all with the four fields"
 
 
-def check_source_to_console(sources, console_bytes):
-    """Does the emulator emit any string that shows up on the guest console?"""
-    return checks.check_source_to_console(sources, console_bytes)
-
-
 LINK_UP_PATTERNS = [
     r"scsi host\d+: ufshcd",
     r"ufs\w*[^\n]*: UFS link established",
@@ -167,35 +162,17 @@ def storage_kind(haystack):
     return "unknown"
 
 
-def stage_pc(st):
-    """The PC a stage is entered at."""
-    pc = parse_int(st.get("entry_pc"))
-    if pc is not None:
-        return pc
-    base = st.get("base")
-    base = base.get("load_base") if isinstance(base, dict) else base
-    off = st.get("entry_pc_file_offset")
-    rng = st.get("file_range") or [None, None]
-    if not isinstance(base, int) or isinstance(base, bool) or off is None or rng[0] is None:
-        return None
-    return base + (off - rng[0])
-
-
 def stage_entries(workdir, boot_stages=None):
     """Per-stage entry PCs from the derived map, in chain order."""
     path = boot_stages or os.path.join(workdir, "boot_stages.json")
-    if not os.path.exists(path):
-        return []
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (json.JSONDecodeError, OSError):
+    data = read_json(path)
+    if data is None:
         return []
     out = []
     for st in data.get("stages") or []:
         if st.get("state") != "exec":
             continue
-        pc = stage_pc(st)
+        pc, _ = stage_entry_pc(st)
         if pc is None:
             continue
         out.append({"name": st.get("name") or f"stage{st.get('index')}",
@@ -209,26 +186,6 @@ def pc_pattern(pc, arch=None):
         vals.add(pc & ~1)
     alts = "|".join("0x0*%x" % v for v in sorted(vals))
     return re.compile(r"(?<![0-9a-fx])(?:%s)(?![0-9a-f])" % alts, re.I)
-
-
-FIXED_WORD = checks.FIXED_WORD
-IMAGE_DIRS = checks.IMAGE_DIRS
-IMAGE_MAX = checks.IMAGE_MAX
-ORIGIN_MIN_RATIO = checks.ORIGIN_MIN_RATIO
-
-
-def firmware_images(workdir, extra):
-    return checks.reference_images(workdir, list(extra)).blobs
-
-
-def check_firmware_strings(console, images):
-    """Every fixed string on the console must exist inside a firmware image."""
-    return checks.check_firmware_strings(console, images)
-
-
-def check_receive_buffer(sources):
-    """The emulator must not fill its own UART receive buffer."""
-    return checks.check_receive_buffer(sources)
 
 
 def discover_harness(workdir, extra=()):
@@ -546,8 +503,7 @@ def main() -> int:
     if kind == "ufs":
         result["ufs_controller"] = storage
 
-    with open(os.path.join(args.workdir, "provenance_report.json"), "w", encoding="utf-8") as fh:
-        json.dump(result, fh, ensure_ascii=False, indent=2)
+    write_json(os.path.join(args.workdir, "provenance_report.json"), result)
 
     json.dump(result, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")

@@ -126,8 +126,8 @@ static void inject_device_list_node(BootweaverPreloaderState *s) {
     *(uint32_t *)(sram + (DEVICE_LIST_HEAD_VA - SRAM_BASE)) = (uint32_t)DEVICE_NODE_ADDR;
     info_report("bootweaver-preloader: bypass - injected minimal device-list "
                 "node (type=1, all other fields zero) at 0x%" PRIx64
-                ", list head 0x270704 now points to it (bypass_records.md #21, "
-                "iteration 10)", (uint64_t)DEVICE_NODE_ADDR);
+                ", list head 0x270704 points to it (bypass_records.md #21)",
+                (uint64_t)DEVICE_NODE_ADDR);
 }
 
 static void uart_write(void *opaque, hwaddr addr, uint64_t val, unsigned size) {
@@ -159,7 +159,7 @@ static void absorb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
  * "MSDC CMD n arg"). */
 static int msdc_logn;
 static uint8_t *emmc_img; static uint64_t emmc_size;
-static bool g_post_handoff;   /* tentative definition; set when LK's hand-off to the AArch64 core happened (bypass_records.md #103) */
+static bool g_post_handoff;   /* set when LK's hand-off to the AArch64 core has happened (bypass_records.md #103) */
 static uint32_t msdc_int, msdc_inten, sdc_arg, sdc_cmd, sdc_resp[4], sdc_blknum = 1;
 static unsigned emmc_state;           /* 0 idle 1 ready 2 ident 3 stby 4 tran */
 static uint8_t extcsd[512];
@@ -172,7 +172,7 @@ static uint32_t cmd23_count;
 static uint8_t emmc_cid[16] = {0,0,0,0,0,0,0,0,0,0x01,0x00,0x00,0x00,0x12,0x34,0x01};   /* bytes 0..8 (MID, CBX, OID, PNM) are copied from the firmware's own table at emulator init (below) */
 /* bypass_records.md #111: the kernel (Samsung add_partition check) rejects partitions whose start/end is not aligned to the write-protect group:
  * "mmcblk0: pN could not be added: 5 / Start 0x7800 of disk mmcblk0 not write group aligned". ERASE_GRP_SIZE / ERASE_GRP_MULT / WP_GRP_SIZE (CSD bits 46:32, bytes 10-11)
- * were 0x1f each (32*32*32 sectors = 16 MiB); they are 0 now (1 sector) and EXT_CSD HC_ERASE_GRP_SIZE/HC_WP_GRP_SIZE (224/221) are 1 (512 KiB, below). */
+ * are 0 (1 sector) and EXT_CSD HC_ERASE_GRP_SIZE/HC_WP_GRP_SIZE (224/221) are 1 (512 KiB, below). */
 static uint8_t emmc_csd[16] = {0xd0,0x0f,0x00,0x32,0x0f,0x59,0x03,0xff,0xff,0xff,0x00,0x00,0x92,0x40,0x40,0x01};
 
 #define INT_CMDRDY  (1u<<8)
@@ -222,8 +222,7 @@ static void emmc_cmd(uint32_t cmd, uint32_t arg) {
     uint32_t st = (emmc_state << 9) | 0x100;
     if (msdc_logn < 5000) { msdc_logn++; info_report("MSDC CMD%u arg=0x%x raw=0x%x", op, arg, cmd); }
     if (getenv("BOOTWEAVER_MSDC_TRACE4") && g_post_handoff) { static int n8; if (n8 < 400000) { n8++; info_report("MSDC4 CMD%u arg=0x%x dtype=%u blknum=%u cmd23=%u dma_ctrl=0x%x dma_len=0x%x", op, arg, dtype, (unsigned)sdc_blknum, (unsigned)cmd23_count, dma_ctrl, dma_len); } }
-    /* bypass_records.md #130: a write command is no longer completed by emmc_write_done (every START commits its bytes), so its state is dropped when the next data command or the stop command
-     * arrives; otherwise the next read's DMA START was taken for a continuation of the write and no data was delivered (LK ended in Odin download mode: sec_check_download 7). */
+    /* bypass_records.md #130: every DMA START commits its bytes, so a pending write command is dropped when the next data command or the stop command arrives. */
     if (op == 0 || op == 7 || op == 8 || op == 12 || op == 17 || op == 18 || op == 24 || op == 25 || op == 30 || op == 31) { g_free(wr_buf); wr_buf = NULL; wr_len = wr_pos = 0; wr_pending = false; wr_dma_pos = 0; }
     g_free(rd_buf); rd_buf = NULL; rd_len = rd_pos = 0; rd_dma_done = false; rd_dma_pos = 0;
     switch (op) {
@@ -269,8 +268,7 @@ static void emmc_cmd(uint32_t cmd, uint32_t arg) {
     rd_pos = 0;
     if (op == 35 || op == 36 || op == 38) { static int nlog; if (nlog < 200) { nlog++; info_report("MSDC CMD%u arg=0x%x -> resp0=0x%x (erase range 0x%x..0x%x)", op, arg, sdc_resp[0], erase_start, erase_end); } }
     /* bypass_records.md #74: an eMMC does not answer SD/SDIO probing. LK's mmc_init_card tries CMD8(0x1aa), CMD55, ACMD41 (and CMD5)
-     * first and expects a command timeout (MSDC_INT bit9) to fall back to CMD1; answering them made it take the SD path
-     * ("[mmc_init_card]: failed, err=4"). CMD8 is only valid as SEND_EXT_CSD in transfer state (4). */
+     * first and expects a command timeout (MSDC_INT bit9) to fall back to CMD1. CMD8 is only valid as SEND_EXT_CSD in transfer state (4). */
     if (op == 55 || op == 41 || op == 5 || (op == 8 && emmc_state != 4)) {
         msdc_int |= (1u << 9);
         return;
@@ -278,18 +276,14 @@ static void emmc_cmd(uint32_t cmd, uint32_t arg) {
     msdc_int |= INT_CMDRDY;
     /* bypass_records.md #120: DMA_CTRL.START is a write-1 pulse, not a level (see the 0x98 write handler); a START that arrives before the data command is remembered */
     if (dtype && dma_armed && (rd_buf || (wr_pending && wr_buf))) { static int nar; if (nar < 200) { nar++; info_report("MSDC STALE-ARMED run at CMD%u arg=0x%x sa=0x%x len=0x%x", op, arg, dma_sa, dma_len); } dma_armed = false; emmc_dma_run(); }
-    if (rd_buf && dtype) {
-        /* DMA path completes when DMA_CTRL start is written; PIO path is drained via RXDATA */
-        if (false) emmc_dma_run();   /* DMA START was armed before the command (bypass_records.md #120: START now self-clears, so it is not re-written later) */
-    }
+    /* The DMA path completes when DMA_CTRL start is written; the PIO path is drained via RXDATA. */
 }
 /* bypass_records.md #78: MSDC descriptor DMA (DMA_CTRL bit8 = MODE). LK builds a GPD at DMA_SA ({flags: hwo=bit0, bdp=bit1; next; ptr; ...}) whose
- * ptr is a BD chain ({flags: eol=bit0; next; ptr = data buffer; buflen}); the basic-mode model overwrote the descriptors with the sector.
+ * ptr is a BD chain ({flags: eol=bit0; next; ptr = data buffer; buflen}).
  * Walk the chain and copy to/from the BD buffers; hardware clears HWO when the transfer is done. */
 static bool msdc_gpd_xfer(uint8_t *buf, size_t len, bool to_mem) {
     /* bypass_records.md #110: the kernel's msdc driver uses 36-bit DMA addresses (DRAM sits at 0x40000000.., buffers above 4 GiB): MSDC_DMA_SA_H4B (0x8c) holds bits [35:32] of the
-     * GPD address and the descriptors carry NEXT_H4 = gpd_info/bd_info bits [27:24] and PTR_H4 = bits [31:28]. The kernel EXT_CSD read (CMD8) therefore went to 0x128ee800 instead of
-     * 0x1_28ee_e800 -> SEC_COUNT read as 0 -> "mmcblk0: ... 0 B", no partitions, init aborts. LK keeps all of them 0. */
+     * GPD address and the descriptors carry NEXT_H4 = gpd_info/bd_info bits [27:24] and PTR_H4 = bits [31:28]. LK keeps all of them 0. */
     uint32_t gpd[8] = {0};
     uint64_t gpd_addr = ((uint64_t)(dma_sa_h4 & 0xf) << 32) | dma_sa;
     address_space_read(&address_space_memory, gpd_addr, MEMTXATTRS_UNSPECIFIED, gpd, sizeof(gpd));
@@ -332,9 +326,7 @@ static void emmc_dma_run(void) {
     if (getenv("BOOTWEAVER_MSDC_TRACE4") && g_post_handoff) { static int n9; if (n9 < 400000) { n9++; info_report("MSDC4 DMARUN desc=%d rd_buf=%d wr=%d rdlen=%zu pos=%zu done=%d ctrl=0x%x len=0x%x sa=0x%x", desc, rd_buf != NULL, (int)wr_pending, rd_len, rd_dma_pos, (int)rd_dma_done, dma_ctrl, dma_len, dma_sa); } }
     if (wr_pending && wr_buf) {
         /* bypass_records.md #130: a write command's BLK_NUM is only an upper bound; the data actually moved is what the DMA programs (GPD/BD chain total, or DMA_LEN per START in basic
-         * mode), in as many STARTs as the kernel needs. The model used to wait until BLK_NUM*512 bytes had arrived and then write that whole length: when fewer bytes came, the
-         * command was never completed and the data was LOST (zero blocks in files: the decompressed ART apex had 33 zero 4 KiB blocks -> libart crash in zygote), and a completed
-         * one wrote zero padding over neighbouring blocks. Every START now commits exactly the bytes it moved at the running position of the command. */
+         * mode), in as many STARTs as the kernel needs. Every START commits exactly the bytes it moved at the running position of the command. */
         static uint8_t scratch[1 << 20];
         size_t n;
         if (desc) {
@@ -362,20 +354,16 @@ static void emmc_dma_run(void) {
         return;
     }
     if (!rd_buf) return;
-    /* bypass_records.md #119: the kernel writes DMA_CTRL with the START bit set more than once per command (resume/stop bits keep bit0), and every write re-ran the
-     * descriptor chain: the already-delivered sectors were copied AGAIN into BD buffers that the kernel had meanwhile freed and reused (slab inodes, kernfs nodes,
-     * page-cache pages) -> random "kernfs rb_insert_color NULL deref", "__atime_needs_update paging request c3ab3e09..." (vbmeta bytes inside an inode) Oopses.
-     * A real engine moves the data once per command (HWO of the GPD is cleared when it finishes). */
+    /* bypass_records.md #119: the kernel writes DMA_CTRL with the START bit set more than once per command (resume/stop bits keep bit0).
+     * A real engine moves the data once per command (HWO of the GPD is cleared when it finishes), so a delivered read is not run again. */
     if (desc) {
-        /* (a positional "several GPD runs per read command" variant made LK enter Odin download mode: LK's multi-block reads rely on one run per command) */
+        /* LK's multi-block reads rely on one GPD run per command. */
         if (g_post_handoff && rd_dma_done) return;
         if (!msdc_gpd_xfer(rd_buf, rd_len, true)) return;
         rd_dma_done = true;
     } else {
         if (getenv("BOOTWEAVER_MSDC_TRACE4") && g_post_handoff) { static int n5; if (n5 < 30000) { n5++; info_report("MSDC4 t=%" PRId64 "ms basic-R lba=0x%x len=%zu sa=0x%x h4=%x dma_len=0x%x ctrl=0x%x cfg=0x%x done=%d", qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL), rd_arg, rd_len, dma_sa, dma_sa_h4, dma_len, dma_ctrl, dma_cfg, (int)rd_dma_done); } }
-        /* bypass_records.md #120: basic-DMA moves DMA_LEN bytes per START; the model used to write the whole command (128 KiB) at DMA_SA although the kernel armed a
-         * 4 KiB chunk -> 124 KiB over slab/inode/kernfs pages. Chunks are delivered in order, and START self-clears (it read back as 1, so every later
-         * read-modify-write of DMA_CTRL re-armed the engine). */
+        /* bypass_records.md #120: basic-DMA moves DMA_LEN bytes per START. Chunks are delivered in order, and START self-clears. */
         size_t n = rd_len - rd_dma_pos;
         if (g_post_handoff && dma_len && dma_len < n) n = dma_len;
         if (g_post_handoff && rd_dma_done) return;
@@ -440,9 +428,7 @@ static void msdc0_write(void *opaque, hwaddr addr, uint64_t val, unsigned size) 
     case 0x50: sdc_blknum = val; break;
     case 0x8c: dma_sa_h4 = val & 0xf; break;
     case 0x90: dma_sa = val; break;
-    /* bypass_records.md #120: START (bit 0) is a write-1 pulse. The model kept it set, so every later read-modify-write of DMA_CTRL while the kernel was still programming
-     * the engine (mode/burst/stop bits, before DMA_SA of the NEW command was written) re-ran the engine with a stale DMA_SA/GPD and copied sector data over buffers the
-     * kernel had already freed (kernfs/inode/slab corruption). A pulse with no data command pending is remembered and fires when the command arrives. */
+    /* bypass_records.md #120: START (bit 0) is a write-1 pulse and does not read back. A pulse with no data command pending is remembered and fires when the command arrives. */
     case 0x98: dma_ctrl = val & ~1u; { uint32_t rv = dma_ctrl; memcpy(s->msdc0_regs + 0x98, &rv, 4); } /* the raw register store must not read back START either */
         if (val & 1) { if (rd_buf || (wr_pending && wr_buf)) emmc_dma_run(); else dma_armed = true; } break;
     case 0x9c: dma_cfg = val; break;
@@ -974,7 +960,7 @@ static void poll_note(uint64_t addr, uint64_t v) {
 /* bypass_records.md #45: LPDDR4X mode registers behind the DRAMC MRR engine (FUN_00221648: MR number -> AO+0x128 bits[15:8],
  * SPCMD AO+0x124 bit12, response NAO+0x88 bit1, data NAO+0x8c). check_qvl (dramc_top.c:1626, 0x21ee32) compares MR5
  * vendor id and the rank sizes decoded from MR8 against the 15-entry table at 0x251f50 (eMMC+LPDDR4X parts). The values
- * below select the 4 GB Samsung entries (MR5 = 0x01 Samsung, MR8 = 0x10 as returned by dram_mr_value() below; an earlier comment said 0x08 but the code never returned it, the table match is what was observed to pass check_qvl). */
+ * below select the 4 GB Samsung entries (MR5 = 0x01 Samsung, MR8 = 0x10 as returned by dram_mr_value() below). */
 static uint32_t dram_mr_sel[2];
 static uint32_t dram_mr_value(uint32_t mr) {
     switch (mr) {
@@ -1437,8 +1423,8 @@ static const struct { uint32_t addr; uint8_t from[2], to[2]; const char *why; } 
     {0x407cef26U, {0xbf, 0xa9}, {0x5f, 0xd6}, "kernel sspm_ipi_timeout_cb: ret (2/2)"},
     /* bypass_records.md #105 (kernel text): mtk_ipi_send_compl (VA 0xffffff80085c6188) waits ~2 s for an SSPM/MCUPM acknowledgement that never comes (no coprocessor firmware), and every
      * PMIC register access of the kernel goes through it, so pid 1 crawls (one 2 s timeout per register). The first two instructions ("sub sp,sp,#0x90; stp x29,x30,[sp,#48]")
-     * become "mov w0,wzr; ret": the IPI "succeeds" at once (revised after #108/#109: with "fail at once (-6)" the PMIC regulators never registered and
-     * vendor drivers dereferenced ERR_PTR(-EPROBE_DEFER) regulators -> Oops in eem_probe and pbm/gpufreq; reads return whatever the message buffer holds). */
+     * become "mov w0,wzr; ret": the IPI "succeeds" at once (failing at once with -6 leaves the PMIC regulators unregistered and vendor drivers dereference
+     * ERR_PTR(-EPROBE_DEFER) regulators; reads return whatever the message buffer holds). */
     {0x405c6188U, {0xff, 0x43}, {0xe0, 0x03}, "kernel mtk_ipi_send_compl: succeed at once (1/4)"},
     {0x405c618aU, {0x02, 0xd1}, {0x1f, 0x2a}, "kernel mtk_ipi_send_compl: succeed at once (2/4)"},
     {0x405c618cU, {0xfd, 0x7b}, {0xc0, 0x03}, "kernel mtk_ipi_send_compl: succeed at once (3/4)"},
@@ -1539,7 +1525,7 @@ static void handoff_tick(void *opaque) {
         }
         info_report("bootweaver-preloader: handoff regs r0=0x%x r1=0x%x r2=0x%x r3=0x%x", c0->env.regs[0], c0->env.regs[1], c0->env.regs[2], c0->env.regs[3]);
         g_cpu64->power_state = PSCI_ON;   /* bypass_records.md #86: created with start-powered-off, QEMU's arm_cpu_has_work() is false while power_state == PSCI_OFF,
-                                           * so the first WFI (LK's idle thread) never woke up again and the scheduler tick died (the 19th GPT5 IRQ was never taken) */
+                                           * so the first WFI (LK's idle thread) never wakes and the scheduler tick stops */
         CPU(g_cpu64)->halted = 0;
         qemu_cpu_kick(CPU(g_cpu64));
         return;
@@ -1600,8 +1586,7 @@ static void place_container(BootweaverPreloaderState *s, MachineState *ms) {
     };
     /* #59: SSPM / MCUPM (power-management coprocessor) firmware is not part of the AP/BL packages of this build, so the
      * partitions cannot be provided. Each "not found" / "load fail" exit is redirected past its own block (the shared
-     * failure exit 0x227e62 must stay intact: an earlier version of this patch redirected it and made the MCUPM failure
-     * re-enter the SSPM continuation forever):
+     * failure exit 0x227e62 must stay intact, otherwise the MCUPM failure re-enters the SSPM continuation):
      *  SSPM  not found 0x227e3c  b 0x227e5e   -> b 0x22804c (code after a successful SSPM load)
      *  SSPM  load fail 0x227e54  cbz r0,0x227e64 -> b 0x22804c
      *  MCUPM not found 0x2281e0  b 0x227e5e   -> b 0x228360 (final stage: "load images" report, gz_post_init, ...)
@@ -1889,7 +1874,7 @@ static const char * const bootweaver_preloader_valid_cpu_types[] = {
 
 static void bootweaver_preloader_class_init(ObjectClass *oc, const void *data) {
     MachineClass *mc = MACHINE_CLASS(oc);
-    mc->desc = "bootweaver: SM-A136U/MT6833 preloader (AArch32, iteration ~21)";
+    mc->desc = "bootweaver: SM-A136U/MT6833 preloader (AArch32)";
     mc->init = bootweaver_preloader_init;
     mc->valid_cpu_types = bootweaver_preloader_valid_cpu_types;
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a55");

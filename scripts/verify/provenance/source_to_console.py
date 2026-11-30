@@ -1,9 +1,10 @@
 """Source-to-console check: no literal the emulator emits appears on the guest console."""
 import collections
-import json
 import os
 import re
 import time
+
+from common import memparse, read_json
 
 from .c_lexer import SCAN_BUDGET, ScanTimeout, check_deadline
 from .guest_console import ConsoleView
@@ -72,12 +73,9 @@ def plan_ranges(workdir):
     """The protected pstore region from the firmware-analyzer's memory_log_plan.json."""
     path = os.path.join(workdir, "memory_log_plan.json")
     try:
-        with open(path, encoding="utf-8") as fh:
-            plan = json.load(fh)
-        base = int(str(plan["region_base"]), 0)
-        size = int(str(plan["region_size"]), 0)
-        return [(base, size)]
-    except (OSError, ValueError, KeyError, TypeError):
+        plan = read_json(path)
+        return [(memparse(plan["region_base"]), memparse(plan["region_size"]))]
+    except (ValueError, KeyError, TypeError):
         return []
 
 

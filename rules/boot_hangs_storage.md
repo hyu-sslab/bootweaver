@@ -99,11 +99,9 @@ breaks under the other.
 | `msdc_basic_len` | a small buffer (4 KiB on the device studied) is followed by far more overwritten memory (about 124 KiB there) | basic-DMA mode: the model ignores `DMA_LEN`. Move exactly `DMA_LEN` bytes per `START` |
 | `msdc_write_lost` | part of a written file reads back as zero blocks (a mapped library crashes in userspace; the on-disk image differs from the source) | `BLK_NUM` is an **upper bound**, not a count to wait for: the model waited until that many blocks had arrived before writing, so a shorter write was dropped. Write the actual bytes at each `START` immediately and clear the transfer state at the next data command or stop command. **Compare the written image with its source (`cmp`) before blaming userspace** |
 
-**Lesson, promoted from the one run that paid for it:** random Oops over freed
-memory means **the DMA model re-ran a transfer** until shown otherwise. On the
-device studied, three patches against an I/O scheduler treated what
-`msdc_dma_rerun` caused, and nobody took them back out after the real cause was
-fixed. Take a symptom patch back out and re-verify once its cause is fixed.
+**Lesson:** random Oops over freed memory means **the DMA model re-ran a
+transfer** until shown otherwise. Take a symptom patch back out and re-verify
+once its cause is fixed.
 
 ### eMMC milestones
 

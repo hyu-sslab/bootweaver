@@ -41,7 +41,6 @@ def read_jsonl(path: str | Path) -> list:
 def write_json(path: str | Path, data: Any, indent: int | None = 2) -> None:
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=indent)
-        handle.write("\n")
 
 
 def append_jsonl(path: str | Path, row: Any) -> None:
@@ -71,6 +70,35 @@ def parse_hex(value: Any) -> int | None:
         return int(str(value).strip(), 16)
     except (TypeError, ValueError):
         return None
+
+
+def memparse(value: Any) -> int:
+    """int from 12, "0xe0000", "917504", "256K", "1M" (the kernel's memparse); ValueError otherwise."""
+    if isinstance(value, bool):
+        raise ValueError("bool")
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    mult = 1
+    if text and text[-1] in "kKmMgG":
+        mult = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[text[-1].lower()]
+        text = text[:-1]
+    return int(text, 0) * mult
+
+
+def stage_entry_pc(stage: dict) -> tuple[int | None, str | None]:
+    """(pc, how) a boot_stages.json stage is entered at: its entry_pc, else load_base + (entry offset - range start)."""
+    pc = parse_hex(stage.get("entry_pc"))
+    if pc is not None:
+        return pc, "entry_pc"
+    base = stage.get("base")
+    load = base.get("load_base") if isinstance(base, dict) else base
+    load = parse_hex(load) if load is not None else None
+    off = stage.get("entry_pc_file_offset")
+    rng = stage.get("file_range") or [None, None]
+    if load is None or off is None or rng[0] is None:
+        return None, None
+    return load + (off - rng[0]), "base+entry_offset"
 
 
 def profile_path(family: str) -> Path:

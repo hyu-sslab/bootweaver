@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib",)]
-from common import parse_hex  # noqa: E402
+from common import parse_hex, read_json, stage_entry_pc  # noqa: E402
 
 EXC = re.compile(r"Taking exception")
 KEEP = re.compile(r"Taking exception|FAR |ELR |ESR |UPLOAD|E_SYNC|panic|abort|smc",
@@ -17,24 +17,14 @@ KEEP = re.compile(r"Taking exception|FAR |ELR |ESR |UPLOAD|E_SYNC|panic|abort|sm
 
 def stage_watch(path):
     """[{name, pc, from}] - the entry PC of every runnable stage in a stage map."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
+    data = read_json(path)
+    if data is None:
         return []
     out = []
     for st in data.get("stages") or []:
         if st.get("state") != "exec":
             continue
-        pc, how = parse_hex(st.get("entry_pc")), "entry_pc"
-        if pc is None:
-            base = st.get("base")
-            load = base.get("load_base") if isinstance(base, dict) else base
-            load = parse_hex(load) if load is not None else None
-            off = st.get("entry_pc_file_offset")
-            rng = st.get("file_range") or [None, None]
-            if load is not None and off is not None and rng and rng[0] is not None:
-                pc, how = load + (off - rng[0]), "base+entry_offset"
+        pc, how = stage_entry_pc(st)
         if pc is None:
             continue
         out.append({"name": st.get("name") or "stage%s" % st.get("index"),

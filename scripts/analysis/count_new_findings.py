@@ -5,6 +5,10 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib",)]
+from common import append_jsonl, read_jsonl  # noqa: E402
 
 SECTION = "Boot Hangs"
 ROW = re.compile(r"^\|\s*`?([A-Za-z0-9_]+)`?\s*\|(.*)$")
@@ -59,22 +63,6 @@ def parse_table(path):
     return list(merged.values())
 
 
-def read_seen(path):
-    if not os.path.exists(path):
-        return []
-    seen = []
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                seen.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-    return seen
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workdir")
@@ -87,13 +75,12 @@ def main() -> int:
     ledger = os.path.join(args.workdir, "count_new_findings.jsonl")
 
     rows = parse_table(static)
-    seen = {r.get("signature") for r in read_seen(ledger)}
+    seen = {r.get("signature") for r in read_jsonl(ledger)}
     fresh = [r for r in rows if r["signature"] not in seen]
 
     if fresh and not args.peek:
-        with open(ledger, "a", encoding="utf-8") as fh:
-            for row in fresh:
-                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        for row in fresh:
+            append_jsonl(ledger, row)
 
     json.dump({
         "source": static,

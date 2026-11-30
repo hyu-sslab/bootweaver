@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib", "verify")]
 import check_provenance as checks  # noqa: E402
+from common import read_json  # noqa: E402
 
 SCAN_CAP = 64 * 1024 * 1024         # how much of a partition is read to find its data
 FLIP = 0x01
@@ -33,10 +34,8 @@ def pick_partition(names, wanted):
 def manifest_partitions(workdir, manifest_path):
     """name -> {start, size, block_size} from manifest entries that carry an lba."""
     path = manifest_path or os.path.join(workdir, "storage_layout.json")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
+    data = read_json(path)
+    if data is None:
         return {}
     block = int(data.get("block_size") or 4096)
     out = {}

@@ -81,7 +81,7 @@ function goalsFor(surfaceName) {
 
 let activeSurface = surface
 let goals = goalsFor(activeSurface)
-let milestonesArg = goals.join(',')
+const milestonesArg = () => goals.join(',')
 
 const KNOWN_FIXERS = ['machine-file-fixer', 'boot-flow-fixer', 'early-kernel-fixer']
 
@@ -206,8 +206,8 @@ function archPromptNote() {
            `   arch_probe_arm64.json) and read the entry signature from the tool's own output: ${(archProbe?.say ?? []).join('; ')}.\n` +
            `   Only ${arch} has one, which is why you are told to use it - a reading the tool supports, not a default.\n` +
            `   Run the stage map with it as asked, do not switch to another --arch on your own and do not invent a\n` +
-           `   stage. If YOUR run contradicts the probe (arm32: exit 3; arm64: an empty "entry_stubs" list in the\n` +
-           `   JSON - that mode never exits 3), report arch_supported=false and say what you saw: the caller then\n` +
+           `   stage. If YOUR run contradicts the probe (no entry signature, read the way item 1's exit-code\n` +
+           `   paragraph says), report arch_supported=false and say what you saw: the caller then\n` +
            `   stops with BLOCKED_ARCH and names that basis. If it agrees, say in ANALYSIS.md that the architecture was\n` +
            `   settled by the two-reading stage map and not by detect-arch, and copy the probe lines above.\n`
   }
@@ -260,9 +260,7 @@ function priorAnalysisPrompt() {
   `   --merge (your own mistake). Write the basis lines into ANALYSIS.md. "unknown" is an answer, not a\n` +
   `   default, and for a later image nobody else can decide it: run the stage map on it with\n` +
   `   --arch arm32 and with --arch arm64 and read the ENTRY SIGNATURE out of each - the two modes do\n` +
-  `   not say "none" the same way. Under arm32 exit 3 = no entry signature. Under arm64 the tool NEVER\n` +
-  `   exits 3 (its map succeeds for an AArch32 image and for random bytes alike, with an exec stage), so\n` +
-  `   there a signature is a non-empty "entry_stubs" list in the JSON it wrote; an empty list is none.\n` +
+  `   not say "none" the same way (the exit-code paragraph below says how each one does).\n` +
   `   Keep the reading that has a signature. If neither has one, report arch_supported=false; if both\n` +
   `   do, do not pick one silently - record both in ANALYSIS.md and leave that image's stages unconfirmed.\n` +
   `   Say in ANALYSIS.md how each image's arch was decided (detect-arch, or the reading that had a signature).\n` +
@@ -278,13 +276,11 @@ function priorAnalysisPrompt() {
   `   no image carries (an EL3 monitor, a TEE, the kernel) is not derived by the tool;\n` +
   `   add one only with evidence you can cite (a load address read from a log, a\n` +
   `   trace PC) and mark its confidence honestly.\n` +
-  `   Read the exit code. Exit 3 means NO entry signature was found in the image (a\n` +
-  `   header-declared entry, a vector table at the payload start, a start-up stub).\n` +
-  `   That is NOT "no stages": report arch_supported=false and stop - the caller\n` +
-  `   raises BLOCKED_ARCH, and says it is a gap in the tool, not a limit of the\n` +
-  `   firmware. Exit 0 is never arch_supported=false, even when a stage comes back\n` +
-  `   unconfirmed. Only arm32 mode has this check: --arch arm64 never exits 3, so its exit\n` +
-  `   code says nothing about a signature (the "entry_stubs" list does - see above).\n` +
+  `   Read the exit code as step 0 of ${abs('agents/firmware-analyzer.md')} says (exit 3 = no entry\n` +
+  `   signature: report arch_supported=false and stop; exit 0 is never arch_supported=false).\n` +
+  `   Only arm32 mode has this check: under --arch arm64 the tool NEVER exits 3 (its map succeeds\n` +
+  `   for an AArch32 image and for random bytes alike, with an exec stage), so there a signature is a\n` +
+  `   non-empty "entry_stubs" list in the JSON it wrote; an empty list is none.\n` +
   `   Then READ the JSON (schema v2: every stage has arch, origin, entered_by, entry_pc,\n` +
   `   anchors, confidence, container) and confirm each stage against the binary.\n` +
   `   state is "exec" (runnable), "encrypted" (skipped, needs a skip plan) or\n` +
@@ -303,21 +299,11 @@ function priorAnalysisPrompt() {
   `   The milestone list is built from this, so a stage you cannot place is a\n` +
   `   stage the loop cannot aim at.\n\n` +
 
-  `2. SKIP PLAN. For each ENCRYPTED stage (not an unconfirmed one), say which executable stage the\n` +
-  `   previous one must be redirected to, and PROVE the skip is safe: list the\n` +
-  `   absolute addresses the next stage reads before it writes anything, and\n` +
-  `   classify each as a hardware register (fine - the emulator models it) or a\n` +
-  `   word the skipped stage wrote (a handoff that must be supplied, and that\n` +
-  `   supply is a documented bypass). If you cannot classify one, say undetermined -\n` +
-  `   do not assume it is a register.\n\n` +
+  `2. SKIP PLAN - step 0b of ${abs('agents/firmware-analyzer.md')}, for each ENCRYPTED stage\n` +
+  `   (not an unconfirmed one).\n\n` +
 
-  `3. HANDOFF SURFACE of the FIRST stage. It has no predecessor here, so\n` +
-  `   whatever the boot ROM left it must be modelled. Find the slots it calls\n` +
-  `   through (a constant address loaded, then an indirect call) and, for each,\n` +
-  `   derive the contract from the ARGUMENT SETUP at the call sites - not from\n` +
-  `   what the slot's position suggests. Report the count and each slot's\n` +
-  `   evidence. The count is small and bounded; modelling the whole boot ROM is\n` +
-  `   neither necessary nor possible.\n\n` +
+  `3. HANDOFF SURFACE of the FIRST stage - step 0c of the same file. The count is small and\n` +
+  `   bounded; modelling the whole boot ROM is neither necessary nor possible.\n\n` +
 
   `4. INTERACTIVE SURFACE` +
   (surfaceDeclared ? ` (setup's hint: ${surface} - confirm or correct it)` : ' (no hint given)') +
@@ -433,13 +419,8 @@ function priorAnalysisPrompt() {
   `   Put the channel the kernel's text actually arrives on in the third column: a kernel whose\n` +
   `   log goes to a RAM ring is "memory_log", not "uart".\n\n` +
 
-  `9. KERNEL COMMAND LINE. Write ${workdir}/cmdline_plan.json.\n` +
-  `   A kernel booting perfectly can print NOTHING: if the bootloader selects\n` +
-  `   \`console=ram\`, its output goes to a RAM buffer and the console ends at\n` +
-  `   "Starting kernel..." exactly as it would if the jump had failed. Silence is\n` +
-  `   then not evidence of failure, and treating it as a boot hang sends fixers\n` +
-  `   after a fault that does not exist.\n` +
-  `     strings <bootloader> | grep -E 'console=|earlycon|bootargs'\n` +
+  `9. KERNEL COMMAND LINE - step 14a of ${abs('agents/firmware-analyzer.md')} (why a silent\n` +
+  `   console=ram kernel is not a failure, and how to find the candidates). Write ${workdir}/cmdline_plan.json:\n` +
   `   {"default": "<the one it selects>", "uart": "<console= plus earlycon= that\n` +
   `   reach the UART>", "partition": "<the partition the bootloader reads the command line\n` +
   `   from, exactly as storage_layout.json names it>", "source": "<free-text evidence: where the\n` +
@@ -706,8 +687,8 @@ function buildPrompt(diagnosis) {
   `   modified-or-added from the pristine tarball and exits 3 if it cannot - report that):\n` +
   `   bash "${PLUGIN}/scripts/build/qemu_source.sh" record hw/arm/meson.build ${machineFile}\n` +
   `   (add hw/arm/Kconfig if you edited it). Then\n` +
-  `   bash "${PLUGIN}/scripts/build/sync_emulator.sh" "${workdir}" ${machine}\n` +
-  `   cd ~/qemu-build/qemu-10.2.2/build && ninja qemu-system-aarch64\n` +
+  `   ${syncCmd()}\n` +
+  `   ${NINJA_CMD}\n` +
   `5. A build error must be reported verbatim with build_ok=false. Never guess a fix.\n` +
   `6. Confirm registration: qemu-system-aarch64 -M help | grep ${machine}\n` +
   `7. Ensure ${workdir}/emulator/bypass_records.md exists (header only is fine).\n` +
@@ -774,7 +755,7 @@ function memoryLogEvidencePrompt(iteration, plan) {
 function supervisorPrompt(iteration, goal, obs, derivedTable) {
   const recent = iterationLog.slice(-6)
   return (
-    `Iteration ${iteration}, current goal "${goal}" (milestone list: ${milestonesArg}).\n` +
+    `Iteration ${iteration}, current goal "${goal}" (milestone list: ${milestonesArg()}).\n` +
     `Execution state file: ${workdir}/execution_state.json\n` +
     `Execution state: ${executionStateText(obs)}\n` +
     `Stop conditions: ${JSON.stringify({
@@ -1053,6 +1034,32 @@ function shqWhole(value) {
   return "'" + text.replace(/'/g, "'\\''") + "'"
 }
 
+function journalCmd(sub, ...fields) {
+  return `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" ${sub} ${fields.map(shqWhole).join(' ')} || true`
+}
+
+function recordBlockerCmd(code, detail, note = null) {
+  return `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=${code} detail=${shqWhole(detail)} || true` +
+    (note ? `\n${journalCmd('note', note)}` : '')
+}
+
+// Records the user's input verbatim: a quoted heredoc keeps newlines, tabs and quotes; the delimiter is not in the text.
+function recordPromptCmd(text) {
+  let tag = 'BW_PROMPT'
+  while (text.includes(tag)) tag += '_'
+  const file = `${workdir}/notes/.invoked_with.txt`
+  return `mkdir -p "${workdir}/notes"\n` +
+    `cat > "${file}" <<'${tag}'\n${text}\n${tag}\n` +
+    `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" prompt "$(cat "${file}")" 'Analyze' 0 || true\n` +
+    `printf '%s' "$(cat "${file}")" | bash "${PLUGIN}/scripts/env/python.sh" records/record.py ` +
+    `"${workdir}" prompt --stdin=text phase=Analyze iteration=0 || true\n` +
+    `rm -f "${file}"`
+}
+
+const NINJA_CMD = 'cd ~/qemu-build/qemu-10.2.2/build && ninja qemu-system-aarch64'
+const syncCmd = () => `bash "${PLUGIN}/scripts/build/sync_emulator.sh" "${workdir}" ${machine}`
+const syncAndBuildCmd = () => `${syncCmd()} && (${NINJA_CMD})`
+
 function shell(label, phaseName, command, schema) {
   return agent(
     'Run the following commands exactly as written and report their output ' +
@@ -1311,6 +1318,10 @@ function reachedGoals() {
 
 function observedCount() {
   return reachedGoals().length
+}
+
+function passedOverGoals() {
+  return goals.filter(g => passedOverMilestones.has(g))
 }
 
 // ---- schemas ----
@@ -1625,8 +1636,6 @@ function detectArchCmd() {
          `# Report exit_code from the detect_arch_exit= line, and arch, entry_signature, basis and\n` +
          `# confidence from the ONE JSON object it printed on stdout (leave them out when it printed none).`
 }
-const archDecisionCmd = (what, why) =>
-  `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('architecture')} ${shqWhole(what)} ${shqWhole(why)} || true`
 
 function archProbeCmd() {
   return inBash(
@@ -1673,21 +1682,25 @@ function archProbeVerdict(p) {
   return { outcome: 'one', arch: s32 === 'found' ? 'arm32' : 'arm64', say, states }
 }
 
+const ENTRY_SIGNATURES = 'entry point declared by a container header · vector table at payload start · start code'
+const ARCH_RESUME = 'Next: give arch=arm32 or arch=arm64 as input and the run continues under that reading'
+const TOOL_GAP = 'This is a tool gap, not a firmware limit'
+const archUnknownHead = () =>
+  `the architecture was not derived (boot_stages.py --detect-arch: unknown - basis ${archBasis.join(' / ') || 'none'}) `
+
 function archProbeBlocker(v) {
-  const head = `the architecture was not derived (boot_stages.py --detect-arch: unknown - basis ${archBasis.join(' / ') || 'none'}) ` +
-               `and the stage deriver was run under both the arm32 and arm64 readings, but `
-  const resume = 'Next: give arch=arm32 or arch=arm64 as input and the run continues under that reading'
+  const head = archUnknownHead() + `and the stage deriver was run under both the arm32 and arm64 readings, but `
   if (v.outcome === 'none') {
-    return head + `neither reading found an entry signature (entry point declared by a container header · vector table at payload start · start code · ` +
+    return head + `neither reading found an entry signature (${ENTRY_SIGNATURES} · ` +
       `AArch64 CurrentEL/VBAR stub) - ${v.say.join('; ')}. arm64 is not taken as a default, so the run goes neither way ` +
-      `and stops. This is a tool gap, not a firmware limit - ${resume}`
+      `and stops. ${TOOL_GAP} - ${ARCH_RESUME}`
   }
   if (v.outcome === 'both') {
     return head + `both readings found an entry signature, so neither could be chosen - ${v.say.join('; ')}. ` +
-      `Stopping without picking a default. The deriver could not decide; this is not a verdict that the firmware cannot run - ${resume}`
+      `Stopping without picking a default. The deriver could not decide; this is not a verdict that the firmware cannot run - ${ARCH_RESUME}`
   }
   return head + `the result could not be confirmed - ${v.say.join('; ')}. The image could not be read or the tool failed, so ` +
-    `the absence of a signature cannot be concluded and the run stops (notes/arch_probe_<arch>.err is the tool's stderr). ${resume}`
+    `the absence of a signature cannot be concluded and the run stops (notes/arch_probe_<arch>.err is the tool's stderr). ${ARCH_RESUME}`
 }
 
 function stageAssetsCmd() {
@@ -1748,12 +1761,11 @@ function assetStagingText(st) {
 
 const archBlocker = why => ['BLOCKED_ARCH',
   archUnresolved
-    ? `the architecture was not derived (boot_stages.py --detect-arch: unknown - basis ${archBasis.join(' / ') || 'none'}) ` +
-      `the run continued provisionally as ${arch}, but ${why || 'no entry signature was found (entry point declared by a container header · vector table at payload start · start code)'}. ` +
-      'This is a tool gap, not a firmware limit - Next: give arch=arm32 or arch=arm64 as input and the run continues under that reading'
-    : `no entry signature was found in the ${arch} image (entry point declared by a container header · vector table at payload ` +
-      'start · start code) - there is no way to derive a stage. ' +
-      'This is a tool gap, not a firmware limit' +
+    ? archUnknownHead() +
+      `the run continued provisionally as ${arch}, but ${why || `no entry signature was found (${ENTRY_SIGNATURES})`}. ` +
+      `${TOOL_GAP} - ${ARCH_RESUME}`
+    : `no entry signature was found in the ${arch} image (${ENTRY_SIGNATURES}) - there is no way to derive a stage. ` +
+      TOOL_GAP +
       (archBasis.length ? ` (detect-arch basis: ${archBasis.join(' / ')})` : '')]
 
 function storageEvidenceText(ev) {
@@ -1764,9 +1776,7 @@ function storageEvidenceText(ev) {
 
 async function stopForBlocker(code, detail, noteOverride = null) {
   await shell('record-blocker', 'Analyze',
-    `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=${code} detail=${shqWhole(detail)}\n` +
-    `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ${shqWhole(`hard blocker ${code}: ${detail}`)}`,
-    OK_SCHEMA)
+    recordBlockerCmd(code, detail, `hard blocker ${code}: ${detail}`), OK_SCHEMA)
   log(`[bootweaver] stop: ${code}: ${detail}`)
   log(`[bootweaver] stop: Next: ${nextAction(code)}`)
   return {
@@ -1914,9 +1924,7 @@ async function runEscalation(iteration, goal, obs, tag, focus) {
   )
   const measured = await shell(`derived-${iteration}${tag}`, 'Repair',
     `bash "${PLUGIN}/scripts/env/python.sh" analysis/count_new_findings.py "${workdir}"\n` +
-    `# Move old evidence prose to notes/ once the record gets large, keeping\n` +
-    `# every derived ROW in the table. The analyst re-reads this file each\n` +
-    `# escalation, so unbounded growth makes every later iteration cost more.\n` +
+    `# Move old evidence prose to notes/ once the record grows (every derived ROW stays): the analyst re-reads it each escalation.\n` +
     `bash "${PLUGIN}/scripts/env/python.sh" analysis/rotate_analysis.py "${workdir}" >/dev/null 2>&1 || true`,
     DERIVED_SCHEMA)
   return { esc, measured }
@@ -1956,22 +1964,16 @@ function applyChangeCmd(c) {
   return `# 1) Change check. On violation the edit is rolled back and the iteration is void.\n` +
     `bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" verify; CHECK_RC=$?\n` +
     `if [ $CHECK_RC -ne 0 ]; then bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" restore; fi\n` +
-    `# 2) Carry the edit into the tree ninja compiles. The fixer edits\n` +
-    `#    emulator/emulator.c; hw/arm/ holds the copy that is actually built.\n` +
-    `#    Without this the iteration rebuilds and runs the PREVIOUS binary, the\n` +
-    `#    execution state does not move, and a fix that was never in the image is\n` +
-    `#    recorded as futile.\n` +
-    `bash "${PLUGIN}/scripts/build/sync_emulator.sh" "${workdir}" ${machine}; SYNC=$?\n` +
+    `# 2) Sync emulator/emulator.c into hw/arm/, the copy ninja builds (otherwise the previous binary runs).\n` +
+    `${syncCmd()}; SYNC=$?\n` +
     `# 3) Rebuild. Report build errors verbatim; never guess a fix.\n` +
-    `if [ $SYNC -eq 0 ]; then cd ~/qemu-build/qemu-10.2.2/build && ninja qemu-system-aarch64; ` +
+    `if [ $SYNC -eq 0 ]; then ${NINJA_CMD}; ` +
     `else echo "SYNC FAILED - build skipped (report sync_ok=false)"; fi\n` +
     `# 4) Human-readable one-line history\n` +
     `echo ${shq(c.progress ?? '')} >> "${workdir}/ITERATIONS.md"\n` +
     `# 5) Journal entry\n` +
     journalTryEnd(c.iteration, c.category ?? 'unknown', c.cause ?? '', c.fixText ?? '', c.obs?.summary ?? '') + `\n` +
-    `# 6) Machine-readable iteration record - exactly one line per iteration.\n` +
-    `#    The branch is bash, not a judgement call: recording both would put two\n` +
-    `#    identical execution states in iterations.jsonl and fake a stall.\n` +
+    `# 6) Machine-readable iteration record - exactly one line per iteration, chosen by bash (two would fake a stall).\n` +
     `if [ $CHECK_RC -eq 0 ]; then\n` +
     `  ` + recordIterationCmd(c.iteration, c.goal, c.obs, c.category, c.fixer, c.changeKey,
                           'applied', c.newFacts, false, c.rationale) + `\n` +
@@ -1985,6 +1987,13 @@ function applyChangeCmd(c) {
     `sync_emulator.sh JSON (synced/unmapped), and build_ok from ninja.`
 }
 
+async function stopOnBuildFailure(label, detail, message) {
+  await shell(label, 'Repair', recordBlockerCmd('BLOCKED_BUILD', detail), OK_SCHEMA)
+  log(`[bootweaver] stop: ${message}`)
+  stopped = true; stopReason = 'BLOCKED_BUILD'
+  return 'break'
+}
+
 async function applyChange(c) {
   const applied = await shell(`apply-${c.iteration}`, 'Repair', applyChangeCmd(c), APPLY_SCHEMA)
   c.outcome = applied?.check_pass === false ? 'reverted' : 'applied'
@@ -1992,23 +2001,14 @@ async function applyChange(c) {
     log(`[bootweaver] repair: iteration ${c.iteration}: ★ one-change check failed - ${applied.check_reason ?? ''} (rolled back)`)
   }
   if (applied && applied.sync_ok === false) {
-    await shell(`sync-blocker-${c.iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD ` +
-      `detail=${shq(`iteration ${c.iteration}: could not sync the emulator source into the QEMU tree: ${applied.sync_reason ?? ''}`)}`,
-      OK_SCHEMA)
-    log(`[bootweaver] stop: the emulator source did not reach the QEMU tree (${applied.sync_reason ?? ''}). ` +
-        `Continuing like this would measure the previous binary after every fix.`)
-    stopped = true; stopReason = 'BLOCKED_BUILD'
-    return 'break'
+    return await stopOnBuildFailure(`sync-blocker-${c.iteration}`,
+      `iteration ${c.iteration}: could not sync the emulator source into the QEMU tree: ${applied.sync_reason ?? ''}`,
+      `the emulator source did not reach the QEMU tree (${applied.sync_reason ?? ''}). ` +
+      `Continuing like this would measure the previous binary after every fix.`)
   }
   if (applied && applied.build_ok === false) {
-    log(`[bootweaver] stop: BLOCKED_BUILD: iteration ${c.iteration}: the rebuild after ${c.fixer}'s change failed.`)
-    await shell(`build-blocker-${c.iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD ` +
-      `detail=${shq(`iteration ${c.iteration} ${c.fixer} rebuild failed`)}`,
-      OK_SCHEMA)
-    stopped = true; stopReason = 'BLOCKED_BUILD'
-    return 'break'
+    return await stopOnBuildFailure(`build-blocker-${c.iteration}`, `iteration ${c.iteration} ${c.fixer} rebuild failed`,
+      `BLOCKED_BUILD: iteration ${c.iteration}: the rebuild after ${c.fixer}'s change failed.`)
   }
   iterationLog.push({ iteration: c.iteration, goal: c.goal, category: c.category, fixer: c.fixer,
                   change_key: c.changeKey, rationale: c.rationale })
@@ -2139,13 +2139,9 @@ async function checkPreconditions() {
     `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" session-start ` +
     `${shq('/bootweaver:start')} ${shq(`target=${target} soc=${socFamily} arch=${archGiven ? arch : 'auto (derived in Analyze)'}`)} || true\n` +
     (INVOKED_WITH
-      ? `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" prompt ${shq(INVOKED_WITH)} ` +
-        `${shq('Analyze')} 0 || true\n` +
-        `printf '%s' ${shq(INVOKED_WITH)} | bash "${PLUGIN}/scripts/env/python.sh" records/record.py ` +
-        `"${workdir}" prompt --stdin=text phase=Analyze iteration=0 || true`
-      : `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-        `${shq('the user input verbatim was not passed (invoked_with not set) - ' +
-               'the instruction context of this run is not recorded')} || true`),
+      ? recordPromptCmd(INVOKED_WITH)
+      : journalCmd('note', 'the user input verbatim was not passed (invoked_with not set) - ' +
+                           'the instruction context of this run is not recorded')),
     OK_SCHEMA)
 
   const ver = await shell('check-version', 'Analyze',
@@ -2168,11 +2164,7 @@ async function checkPreconditions() {
   if (ver && ver.ok === false) {
     const problems = (ver.problems ?? []).join(' / ')
     await shell('record-version-blocker', 'Analyze',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_VERSION ` +
-      `detail=${shq(problems)} 2>/dev/null || true\n` +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`stopped on version drift: ${problems}`)} 2>/dev/null || true`,
-      OK_SCHEMA)
+      recordBlockerCmd('BLOCKED_VERSION', problems, `stopped on version drift: ${problems}`), OK_SCHEMA)
     log('[bootweaver] stop: BLOCKED_VERSION - this session is not running the latest plugin.')
     log(`    running ${ver.running ?? '?'} · loaded by the session ${ver.registered ?? '?'} · ` +
         `latest on this computer ${ver.available ?? '?'}`)
@@ -2211,11 +2203,7 @@ async function checkPreconditions() {
   if (!env || env.ok !== true) {
     const problems = (env?.problems ?? []).join(' / ')
     await shell('record-env-blocker', 'Analyze',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_ENV ` +
-      `detail=${shq(problems)} 2>/dev/null || true\n` +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`environment blocker: ${problems}`)} 2>/dev/null || true`,
-      OK_SCHEMA)
+      recordBlockerCmd('BLOCKED_ENV', problems, `environment blocker: ${problems}`), OK_SCHEMA)
     log(`[bootweaver] stop: BLOCKED_ENV (${env?.os ?? '?'}): the runtime environment is not ready.`)
     ;(env?.problems ?? []).forEach(p => log(`    · ${p}`))
     return {
@@ -2243,11 +2231,10 @@ async function loadSocProfile() {
   log(`[bootweaver] analyze: ${familyName} - ${KNOWLEDGE.split(', ').length} boot-hang tables ` +
       `(${socBootHangs.length} family-specific), runbook ${familyRunbook || 'none'}`)
   await shell('family-decision', 'Analyze',
-    `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('SoC profile')} ` +
-    `${shqWhole(`${familyName}: family boot-hang tables ${socBootHangs.join(', ') || 'none'} · ` +
-           `runbook ${familyRunbook || 'none'}`)} ` +
-    `${shqWhole(`profile of soc_family=${socFamily} (soc_profile.py)` +
-           (socProfile.warnings.length ? ` - note: ${socProfile.warnings.join(' / ')}` : ''))} || true`,
+    journalCmd('decision', 'SoC profile',
+      `${familyName}: family boot-hang tables ${socBootHangs.join(', ') || 'none'} · runbook ${familyRunbook || 'none'}`,
+      `profile of soc_family=${socFamily} (soc_profile.py)` +
+      (socProfile.warnings.length ? ` - note: ${socProfile.warnings.join(' / ')}` : '')),
     OK_SCHEMA)
 }
 
@@ -2255,7 +2242,7 @@ async function settleArchitecture() {
   if (archGiven) {
       log(`[bootweaver] analyze: architecture ${arch} - given as the arch input (not derived)`)
     await shell('arch-decision', 'Analyze',
-      archDecisionCmd(`${arch} (given as input)`,
+      journalCmd('decision', 'architecture', `${arch} (given as input)`,
         'the arch input is explicit and is followed as is - boot_stages.py --detect-arch was not run'), OK_SCHEMA)
   } else {
     if (archInput && archInput !== 'auto' && archInput !== 'unknown') {
@@ -2271,7 +2258,7 @@ async function settleArchitecture() {
       log(`[bootweaver] analyze: architecture ${arch} - derived by boot_stages.py --detect-arch (entry signature ${signature}, ` +
           `confidence ${det?.confidence ?? '?'}): ${archBasis.join(' / ') || '(no basis line)'}`)
       await shell('arch-decision', 'Analyze',
-        archDecisionCmd(`${arch} (derived - entry signature ${signature}, confidence ${det?.confidence ?? '?'})`,
+        journalCmd('decision', 'architecture', `${arch} (derived - entry signature ${signature}, confidence ${det?.confidence ?? '?'})`,
                         archBasis.join(' / ') || 'no basis line (detect-arch gave no basis)'), OK_SCHEMA)
     } else {
       archUnresolved = true
@@ -2284,7 +2271,7 @@ async function settleArchitecture() {
           `arm64 is not taken as a default: boot_stages.py runs under both the arm32 and arm64 readings, and only the one that finds an entry signature ` +
           `is followed provisionally; with none, both, or a failed run it stops with BLOCKED_ARCH.`)
       await shell('arch-decision', 'Analyze',
-        archDecisionCmd('unknown - no default, decided by comparing the stage deriver under both readings (arm32, arm64)',
+        journalCmd('decision', 'architecture', 'unknown - no default, decided by comparing the stage deriver under both readings (arm32, arm64)',
                         `${reason}. Basis: ${archBasis.join(' / ')}`), OK_SCHEMA)
     }
   }
@@ -2296,7 +2283,7 @@ async function settleArchitecture() {
     if (archProbe.outcome !== 'one') {
       const detail = archProbeBlocker(archProbe)
       await shell('arch-probe-decision', 'Analyze',
-        archDecisionCmd(`not decided (${archProbe.outcome}) - BLOCKED_ARCH`, detail), OK_SCHEMA)
+        journalCmd('decision', 'architecture', `not decided (${archProbe.outcome}) - BLOCKED_ARCH`, detail), OK_SCHEMA)
       return await stopForBlocker('BLOCKED_ARCH', detail,
         archProbe.outcome === 'both'
           ? 'both readings found an entry signature, so the deriver could not decide. This is not a verdict that the firmware cannot run. ' +
@@ -2307,7 +2294,7 @@ async function settleArchitecture() {
     log(`[bootweaver] analyze: only the ${arch} reading found an entry signature - continuing as ${arch}. detect-arch did not confirm it, ` +
         `so it is provisional (the analyst's stage derivation is checked again under the same reading).`)
     await shell('arch-probe-decision', 'Analyze',
-      archDecisionCmd(`${arch} provisional - of the two readings only ${arch} found an entry signature`,
+      journalCmd('decision', 'architecture', `${arch} provisional - of the two readings only ${arch} found an entry signature`,
         `detect-arch was unknown (${archBasis.join(' / ')}). boot_stages.py under both readings: ` +
         `${archProbe.say.join('; ')}. Whether a signature exists was read from the exit codes and entry stub counts, not from the analyst answer ` +
         `(maps in notes/arch_probe_arm32.json · arch_probe_arm64.json). Provisional, because detect-arch did not confirm the value`),
@@ -2324,10 +2311,9 @@ async function stageKernelAssets() {
   }
   log(`[bootweaver] analyze: kernel assets: ${assetStagingText(assetStaging)}`)
   await shell('assets-decision', 'Analyze',
-    `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('kernel asset staging')} ` +
-    `${shqWhole(assetStagingText(assetStaging))} ` +
-    `${shq('a standard boot image unpack, not a derivation, done by the workflow (scripts/analysis/extract_boot_assets.sh). ' +
-           'The analyst decides assets_ok from what storage/ actually holds after staging')} || true`,
+    journalCmd('decision', 'kernel asset staging', assetStagingText(assetStaging),
+      'a standard boot image unpack, not a derivation, done by the workflow (scripts/analysis/extract_boot_assets.sh). ' +
+      'The analyst decides assets_ok from what storage/ actually holds after staging'),
     OK_SCHEMA)
 }
 
@@ -2397,7 +2383,6 @@ async function settleStages(blockers) {
     stageMilestoneEntries = built.entries
     stagesWithoutMilestone = built.dropped
     goals = goalsFor(activeSurface)
-    milestonesArg = goals.join(',')
     log(`[bootweaver] analyze: ${execStages.length} runnable stages (${stageSummary(execStages)}) → ` +
         `milestone list ${goals.join(' → ')}`)
     if (built.dropped.length) {
@@ -2434,13 +2419,11 @@ async function settleStages(blockers) {
     const before = activeSurface
     activeSurface = derivedSurface
     goals = goalsFor(activeSurface)
-    milestonesArg = goals.join(',')
     log(`[bootweaver] analyze: surface corrected: hint "${before}" → derived "${activeSurface}". ` +
         `Continuing with the milestone list ${goals.join(' → ')}.`)
     await shell('surface-correction', 'Analyze',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-      `${shq('bootloader interactive surface')} ${shq(activeSurface)} ` +
-      `${shq(`the setup hint was ${before}; the firmware-analyzer derived the input path and corrected it`)}`,
+      journalCmd('decision', 'bootloader interactive surface', activeSurface,
+        `the setup hint was ${before}; the firmware-analyzer derived the input path and corrected it`),
       OK_SCHEMA)
   }
 
@@ -2449,9 +2432,8 @@ async function settleStages(blockers) {
     log('[bootweaver] analyze: no surface (none) - the surface milestone leaves the milestone list and autoboot is recorded as pending. ' +
         'The run stops with BLOCKED_NO_INPUT_PATH only when an iteration is observed waiting for input.')
     await shell('autoboot-pending', 'Analyze',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-      `${shq('bootloader surface')} ${shq('none - surface milestone dropped, autoboot: pending')} ` +
-      `${shq('a derivation that there is no input path does not stop the run by itself (only running shows whether it waits for input)')} || true`,
+      journalCmd('decision', 'bootloader surface', 'none - surface milestone dropped, autoboot: pending',
+        'a derivation that there is no input path does not stop the run by itself (only running shows whether it waits for input)'),
       OK_SCHEMA)
   }
 }
@@ -2461,9 +2443,8 @@ async function journalOpenFindings(koUnconfirmed) {
     log(`[bootweaver] analyze: ⚠ ${koUnconfirmed} - left undetermined; not stopping with BLOCKED_KO. Whether the storage driver is really missing ` +
         `shows again when the run stops at a storage milestone.`)
     await shell('ko-unconfirmed', 'Analyze',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('BLOCKED_KO')} ` +
-      `${shqWhole(`undetermined - ${koUnconfirmed}. Not stopping, continuing`)} ` +
-      `${shqWhole('for absent to be a stop, the evidence must carry the command run and its hit count. Whether the search used the driver names of this storage kind is not confirmed either')} || true`,
+      journalCmd('decision', 'BLOCKED_KO', `undetermined - ${koUnconfirmed}. Not stopping, continuing`,
+        'for absent to be a stop, the evidence must carry the command run and its hit count. Whether the search used the driver names of this storage kind is not confirmed either'),
       OK_SCHEMA)
   }
 
@@ -2473,9 +2454,8 @@ async function journalOpenFindings(koUnconfirmed) {
                                     : 'the analyst reported no carve verdict')
     log(`[bootweaver] analyze: carve undetermined - ${why}. BLOCKED_CARVE stands only on false, so the run continues.`)
     await shell('carve-undetermined', 'Analyze',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('carve verdict')} ` +
-      `${shqWhole(`undetermined (carve undetermined) - continuing. Reason: ${why}`)} ` +
-      `${shqWhole(`BLOCKED_CARVE stands only when the verdict is false (null when --family ${familyFlag()} has no yardstick and there is no container-header basis)`)} || true`,
+      journalCmd('decision', 'carve verdict', `undetermined (carve undetermined) - continuing. Reason: ${why}`,
+        `BLOCKED_CARVE stands only when the verdict is false (null when --family ${familyFlag()} has no yardstick and there is no container-header basis)`),
       OK_SCHEMA)
   }
 
@@ -2484,7 +2464,7 @@ async function journalOpenFindings(koUnconfirmed) {
         `and the analyst's stage derivation under ${arch} finished without refuting it, so the run continues ` +
         `(${stageSummary(stagesNow) || 'no stage'}). The map sets each stage's arch.`)
     await shell('arch-provisional-kept', 'Analyze',
-      archDecisionCmd(`${arch} kept provisional - decided by comparing both readings, not refuted by the analyst's stage derivation`,
+      journalCmd('decision', 'architecture', `${arch} kept provisional - decided by comparing both readings, not refuted by the analyst's stage derivation`,
                       `detect-arch was unknown. Checked: ${(archProbe?.say ?? ['no comparison of the two readings']).join('; ')} ` +
                       `(entry signatures read from the exit codes and entry stub counts). The analyst's stage derivation: ` +
                       `${stageSummary(stagesNow) || 'no stage'} (arch_supported is not false and the carve verdict is not a partial extraction). ` +
@@ -2512,9 +2492,8 @@ async function checkMilestoneTokens() {
       log(`[bootweaver] analyze: ★ warning - the milestone tokens still do not match the milestone list after the correction: ${tokenProblems.join(' / ')}. ` +
           'Milestones that do not match stay unobserved (no means of observation, not a verdict of unreachable).')
       await shell('token-mismatch-decision', 'Analyze',
-        `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('milestone token mismatch')} ` +
-        `${shq(tokenProblems.join(' / '))} ` +
-        `${shq('the milestone names and milestone_tokens.txt still disagree after the correction request - those milestones continue unobserved')} || true`,
+        journalCmd('decision', 'milestone token mismatch', tokenProblems.join(' / '),
+          'the milestone names and milestone_tokens.txt still disagree after the correction request - those milestones continue unobserved'),
         OK_SCHEMA)
     }
   }
@@ -2556,11 +2535,8 @@ async function resetQemuTree() {
       (treeReset ? `qemu_source.sh reset ended with exit code ${treeReset.exit_code}`
                  : 'no result from qemu_source.sh reset')
     await shell('record-tree-blocker', 'Build',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_ENV ` +
-      `detail=${shq(`could not restore the QEMU tree: ${why}`)} 2>/dev/null || true\n` +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`stopped because the QEMU tree could not be restored: ${why}`)} 2>/dev/null || true`,
-      OK_SCHEMA)
+      recordBlockerCmd('BLOCKED_ENV', `could not restore the QEMU tree: ${why}`,
+                       `stopped because the QEMU tree could not be restored: ${why}`), OK_SCHEMA)
     log(`[bootweaver] stop: BLOCKED_ENV: could not restore the QEMU tree to pristine - ${why}`)
     log('    Next: rebuild the environment with /bootweaver:init, then run the same command again ' +
         '(the workspace is reused as is).')
@@ -2590,9 +2566,7 @@ async function applyCorePatch() {
     const why = corePatch ? `exit code ${corePatch.exit_code}: ${String(corePatch.output ?? '').slice(0, 300)}`
                           : 'no result'
     await shell('record-core-blocker', 'Build',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD ` +
-      `detail=${shq(`patch_qemu.py --family ${coreFamily} failed: ${why}`)} 2>/dev/null || true`,
-      OK_SCHEMA)
+      recordBlockerCmd('BLOCKED_BUILD', `patch_qemu.py --family ${coreFamily} failed: ${why}`), OK_SCHEMA)
     log(`[bootweaver] stop: BLOCKED_BUILD: could not apply the QEMU core patch (${coreFamily}) - ${why}`)
     log(`[bootweaver] stop: Next: ${nextAction('BLOCKED_BUILD')}`)
     return {
@@ -2636,8 +2610,7 @@ async function buildEmulator() {
 
   if (built && built.build_ok === false) {
     await shell('record-build-blocker', 'Build',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD detail=${shq('ninja build failed')}`,
-      OK_SCHEMA)
+      recordBlockerCmd('BLOCKED_BUILD', 'ninja build failed'), OK_SCHEMA)
     log(`[bootweaver] stop: BLOCKED_BUILD: ${built.build_error ?? 'build failed'}`)
     log(`[bootweaver] stop: Next: ${nextAction('BLOCKED_BUILD')}`)
     return {
@@ -2664,10 +2637,9 @@ async function readIterationBase() {
         `(iterations.jsonl ${iterationBaseAnswer.iterations_jsonl ?? '?'} · logs ${iterationBaseAnswer.logs ?? '?'}). ` +
         `The runtime iteration cap ${ITERATION_CAP} applies only to iterations run in this execution.`)
     await shell('iteration-base-decision', 'Repair',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('iteration number')} ` +
-      `${shq(`continuing from ${iterationBase + 1}`)} ` +
-      `${shq(`the previous run left iterations up to ${iterationBase} - numbering from 1 again would overwrite the earlier console, kernel logs and traces ` +
-             `and put the same number twice into iterations.jsonl`)} || true`,
+      journalCmd('decision', 'iteration number', `continuing from ${iterationBase + 1}`,
+        `the previous run left iterations up to ${iterationBase} - numbering from 1 again would overwrite the earlier console, kernel logs and traces ` +
+        `and put the same number twice into iterations.jsonl`),
       OK_SCHEMA)
   }
   iteration = iterationBase
@@ -2689,18 +2661,15 @@ async function checkRunOutcome(ctx) {
   if (obs?.run_fault === true) {
     log(`[bootweaver] repair: iteration ${iteration}: QEMU exited abnormally - after console output, so an emulator defect (qemu_abort)`)
     await shell(`run-fault-${iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`iteration ${iteration} qemu_abort: ${obs?.run_fault_line ?? ''}`)}`,
-      OK_SCHEMA)
+      journalCmd('note', `iteration ${iteration} qemu_abort: ${obs?.run_fault_line ?? ''}`), OK_SCHEMA)
   }
 
   if (obs?.run_ok === false) {
     log(`[bootweaver] repair: iteration ${iteration}: ★ the run itself failed - ${obs?.run_error ?? 'no execution_state.json'}`)
     await shell(`run-blocker-${iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_ENV ` +
-      `detail=${shq(`iteration ${iteration} QEMU run failed: ${obs?.run_error ?? 'execution_state.json not written'}`)}\n` +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`stopped on a run failure (iteration ${iteration}) - a harness or environment problem, not a firmware verdict`)}`,
+      recordBlockerCmd('BLOCKED_ENV',
+        `iteration ${iteration} QEMU run failed: ${obs?.run_error ?? 'execution_state.json not written'}`,
+        `stopped on a run failure (iteration ${iteration}) - a harness or environment problem, not a firmware verdict`),
       OK_SCHEMA)
     stopped = true; stopReason = 'BLOCKED_ENV'
     return 'break'
@@ -2713,10 +2682,8 @@ async function checkRunOutcome(ctx) {
           `(${obs?.rx_polls ?? '?'} polls, 0 bytes read). Not a firmware verdict, so ` +
           `the iteration is re-run without classification (${starvedRetries}/${STARVED_RETRIES}).`)
       await shell(`starved-${iteration}`, 'Repair',
-        `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-        `${shq(`iteration ${iteration}`)} ${shq('input starved - re-run')} ` +
-        `${shq(`the firmware never read the bytes uart_harness sent ` +
-               `(${obs?.input_summary ?? ''})`)}`,
+        journalCmd('decision', `iteration ${iteration}`, 'input starved - re-run',
+          `the firmware never read the bytes uart_harness sent (${obs?.input_summary ?? ''})`),
         OK_SCHEMA)
       iteration -= 1
       ctx.skipSummary = true
@@ -2780,10 +2747,7 @@ async function checkInputWait(ctx) {
         `no new milestone reached. ` +
         `Either the derivation that there is no surface is wrong, or it stopped at a step that needs input`
       await shell(`record-input-blocker-${iteration}`, 'Repair',
-        `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_NO_INPUT_PATH ` +
-        `detail=${shq(detail)}\n` +
-        `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ${shq(`hard blocker BLOCKED_NO_INPUT_PATH: ${detail}`)}`,
-        OK_SCHEMA)
+        recordBlockerCmd('BLOCKED_NO_INPUT_PATH', detail, `hard blocker BLOCKED_NO_INPUT_PATH: ${detail}`), OK_SCHEMA)
       log(`[bootweaver] stop: BLOCKED_NO_INPUT_PATH (iteration ${iteration}): ${detail}`)
       log(`[bootweaver] stop: Next: ${nextAction('BLOCKED_NO_INPUT_PATH')}`)
       stopped = true; stopReason = 'BLOCKED_NO_INPUT_PATH'
@@ -2803,10 +2767,9 @@ async function noteAutoboot(obs) {
           ? ` Note: the firmware read ${obs.rx_served} bytes the harness sent - this does not mean there was no input at all.`
           : ''))
     await shell(`autoboot-observed-${iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('autoboot')} ` +
-      `${shq('pending → observed')} ` +
-      `${shq(`kernel_handoff reached in iteration ${iteration} (command sent: ${obs?.command_sent ? 'yes' : 'no'}` +
-             `${obs?.rx_reported ? `, harness bytes read by the firmware ${obs?.rx_served ?? '?'}` : ''})`)} || true`,
+      journalCmd('decision', 'autoboot', 'pending → observed',
+        `kernel_handoff reached in iteration ${iteration} (command sent: ${obs?.command_sent ? 'yes' : 'no'}` +
+        `${obs?.rx_reported ? `, harness bytes read by the firmware ${obs?.rx_served ?? '?'}` : ''})`),
       OK_SCHEMA)
   }
 }
@@ -2849,8 +2812,7 @@ async function recheckBootStorage(ctx) {
                     `says ${storageKind}: ${(m.evidence ?? [])[0] ?? m.reason ?? ''}`
         log(`[bootweaver] repair: iteration ${iteration}: ★ layer verdict - build-layer premise (boot storage) corrected, rebuilding the emulator and the storage`)
         await shell(`storage-decision-${iteration}`, 'Repair',
-          `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-          `${shq(`iteration ${iteration}`)} ${shq(`emulator regeneration (${key})`)} ${shq(why)} || true`,
+          journalCmd('decision', `iteration ${iteration}`, `emulator regeneration (${key})`, why),
           OK_SCHEMA)
         const rebuilt = await generateEmulator({
           iteration, reason: why,
@@ -2863,13 +2825,9 @@ async function recheckBootStorage(ctx) {
         })
         buildWarnings = Array.isArray(rebuilt?.build_warnings) ? rebuilt.build_warnings : buildWarnings
         if (rebuilt && rebuilt.build_ok === false) {
-          await shell(`storage-rebuild-blocker-${iteration}`, 'Repair',
-            `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD ` +
-            `detail=${shq(`iteration ${iteration}: emulator regeneration after the boot storage correction failed`)}`,
-            OK_SCHEMA)
-          log(`[bootweaver] stop: BLOCKED_BUILD: iteration ${iteration}: the rebuild after the boot storage correction failed.`)
-          stopped = true; stopReason = 'BLOCKED_BUILD'
-          return 'break'
+          return await stopOnBuildFailure(`storage-rebuild-blocker-${iteration}`,
+            `iteration ${iteration}: emulator regeneration after the boot storage correction failed`,
+            `BLOCKED_BUILD: iteration ${iteration}: the rebuild after the boot storage correction failed.`)
         }
         await shell(`storage-rebuild-record-${iteration}`, 'Repair',
           journalTryEnd(iteration, 'build_layer', why, `boot storage ${before} → ${storageKind}`, obs?.summary ?? '') + `\n` +
@@ -2902,9 +2860,8 @@ async function superviseIteration(ctx) {
   ctx.route = ctx.sup?.route ?? 'fault-classifier'
   if (obs?.stop === true && ctx.route !== 'stop') {
     await shell(`force-stop-${iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-      `${shq(`supervisor iteration ${iteration}`)} ${shq('forced stop')} ` +
-      `${shq(`the stop conditions say stop=true (${obs?.stop_reason}) but the supervisor tried to route around it with ${ctx.route}; the fact wins`)}`,
+      journalCmd('decision', `supervisor iteration ${iteration}`, 'forced stop',
+        `the stop conditions say stop=true (${obs?.stop_reason}) but the supervisor tried to route around it with ${ctx.route}; the fact wins`),
       OK_SCHEMA)
     log(`[bootweaver] stop: the supervisor tried to route around a stop, forcing the stop (${obs?.stop_reason})`)
     ctx.route = 'stop'
@@ -2928,14 +2885,12 @@ async function withdrawBypass(ctx) {
   } else {
     log(`[bootweaver] repair: iteration ${iteration}: ★ Bypass withdrawn (iteration ${revertIteration}) - ${sup?.revert?.reason ?? ''}`)
     const rev = await shell(`revert-${iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-      `${shq(`supervisor iteration ${iteration}`)} ${shq(`Bypass withdrawn (iteration ${revertIteration})`)} ` +
-      `${shq(sup?.revert?.reason ?? '')}\n` +
+      journalCmd('decision', `supervisor iteration ${iteration}`, `Bypass withdrawn (iteration ${revertIteration})`,
+        sup?.revert?.reason ?? '') + `\n` +
       `bash "${PLUGIN}/scripts/repair/revert_repair.sh" "${workdir}" ${revertIteration} ` +
       `${shq(sup?.revert?.reason ?? '')}; REV=$?\n` +
       `if [ $REV -eq 0 ]; then\n` +
-      `  bash "${PLUGIN}/scripts/build/sync_emulator.sh" "${workdir}" ${machine} && ` +
-      `(cd ~/qemu-build/qemu-10.2.2/build && ninja qemu-system-aarch64)\n` +
+      `  ${syncAndBuildCmd()}\n` +
       `fi\n` +
       `# Report reverted/reason from the revert_repair.sh JSON, build_ok from ninja.`,
       {
@@ -2953,13 +2908,9 @@ async function withdrawBypass(ctx) {
       ctx.route = 'fault-classifier'
     } else {
       if (rev.build_ok === false) {
-        await shell(`revert-build-blocker-${iteration}`, 'Repair',
-          `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD ` +
-          `detail=${shq(`iteration ${iteration}: rebuild after the bypass withdrawal failed`)}`,
-          OK_SCHEMA)
-        log(`[bootweaver] stop: BLOCKED_BUILD: iteration ${iteration}: the rebuild after the bypass withdrawal failed.`)
-        stopped = true; stopReason = 'BLOCKED_BUILD'
-        return 'break'
+        return await stopOnBuildFailure(`revert-build-blocker-${iteration}`,
+          `iteration ${iteration}: rebuild after the bypass withdrawal failed`,
+          `BLOCKED_BUILD: iteration ${iteration}: the rebuild after the bypass withdrawal failed.`)
       }
       await shell(`revert-record-${iteration}`, 'Repair',
         `echo ${shq(`| run ${iteration} | Bypass withdrawn (iteration ${revertIteration}) | ${sup?.revert?.reason ?? ''} |`)} ` +
@@ -2992,9 +2943,8 @@ async function rebuildForLayer(ctx) {
     log(`[bootweaver] repair: iteration ${iteration}: ★ layer verdict - judged a ${sup?.layer ?? 'build'}-layer problem, regenerating the emulator`)
     log(`         basis: ${sup?.build_change?.reason ?? sup?.decision_note ?? ''}`)
     await shell(`rebuild-decision-${iteration}`, 'Repair',
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ` +
-      `${shq(`supervisor iteration ${iteration}`)} ${shq(`emulator regeneration (${key})`)} ` +
-      `${shq(sup?.build_change?.reason ?? '')}`,
+      journalCmd('decision', `supervisor iteration ${iteration}`, `emulator regeneration (${key})`,
+        sup?.build_change?.reason ?? ''),
       OK_SCHEMA)
 
     const rebuilt = await generateEmulator({
@@ -3004,13 +2954,8 @@ async function rebuildForLayer(ctx) {
     if (Array.isArray(rebuilt?.build_warnings)) buildWarnings = rebuilt.build_warnings
 
     if (rebuilt && rebuilt.build_ok === false) {
-      await shell(`rebuild-blocker-${iteration}`, 'Repair',
-        `bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" blocker code=BLOCKED_BUILD ` +
-        `detail=${shq(`iteration ${iteration}: emulator regeneration failed`)}`,
-        OK_SCHEMA)
-      log(`[bootweaver] stop: BLOCKED_BUILD: iteration ${iteration}: emulator regeneration failed.`)
-      stopped = true; stopReason = 'BLOCKED_BUILD'
-      return 'break'
+      return await stopOnBuildFailure(`rebuild-blocker-${iteration}`, `iteration ${iteration}: emulator regeneration failed`,
+        `BLOCKED_BUILD: iteration ${iteration}: emulator regeneration failed.`)
     }
 
     await shell(`rebuild-record-${iteration}`, 'Repair',
@@ -3086,12 +3031,10 @@ async function advanceGoal(ctx) {
                     'moving on to the next goal', obs?.console ?? '') + `\n` +
       recordIterationCmd(iteration, goal, obs, 'reached', null, null, 'progress', -1, false) + `\n` +
       (aliveNote
-        ? `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('early_kernel evidence')} ` +
-          `${shq(aliveNote)} ${shq(`iteration ${iteration}`)} || true\n`
+        ? journalCmd('decision', 'early_kernel evidence', aliveNote, `iteration ${iteration}`) + `\n`
         : '') +
       (clearedPassed.length
-        ? `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-          `${shq(`iteration ${iteration}: milestones passed without observation ${clearedPassed.join(', ')} (a higher milestone was observed)`)} || true\n`
+        ? journalCmd('note', `iteration ${iteration}: milestones passed without observation ${clearedPassed.join(', ')} (a higher milestone was observed)`) + `\n`
         : '') +
       `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" resolution ` +
       `${shq(goal)} ${shq(tried)} ${shq(fixText)} ${shq(obs?.console ?? '')} || true\n` +
@@ -3257,7 +3200,7 @@ async function runRepairIteration(goal) {
   const obs = await shell(`run-${iteration}`, 'Repair',
     `${MAX_EXCEPTIONS > 0 ? `MAX_EXCEPTIONS=${MAX_EXCEPTIONS} ` : ''}TIMEOUT=${RUN_TIMEOUT} ` +
     `bash "${PLUGIN}/scripts/run/run_iteration.sh" "${workdir}" ${machine} ${iteration} ` +
-    `${shq(goal)} ${shq(milestonesArg)} ${shq(bootloader_path)} help ${shq(activeSurface)}\n` +
+    `${shq(goal)} ${shq(milestonesArg())} ${shq(bootloader_path)} help ${shq(activeSurface)}\n` +
     `\n# This prints ONE execution record, also saved to ${workdir}/execution_record.json.\n` +
     `# Relay it as-is. Do not merge, re-derive or adjust any field - above all\n` +
     `# stop and stop_reason, which the workflow enforces against your route.\n` +
@@ -3277,6 +3220,32 @@ async function runRepairIteration(goal) {
   return flow
 }
 
+function resumeCmd() {
+  return `bash "${PLUGIN}/scripts/env/python.sh" records/make_resume.py "${workdir}" ` +
+         `--milestones ${shq(milestonesArg())} --command ${shq(`/bootweaver:start ${target}`)} || true`
+}
+
+function closeSessionCmd(where, bypass, result) {
+  return (bypass.count > 0
+    ? journalCmd('note', `at ${where}: verify_ok observed, ${bypassText(bypass.count)} (mark F) in the ledger - reached_bypassed`) + '\n'
+    : '') +
+    journalCmd('session-end', '/bootweaver:start', result)
+}
+
+function incompleteResult({ stopped: isStopped, stop_reason, milestone_states, verify_bypass, note, ...extra }) {
+  return {
+    success: false, stopped: isStopped, stop_reason,
+    iterations_run: iteration, iterations_this_invocation: iteration - iterationBase, iteration_start: iterationBase + 1,
+    goals, reached_milestones: reachedGoals(), passed_over: passedOverGoals(),
+    milestone_states, autoboot: autobootState, verify_bypass,
+    milestone_token_problems: tokenProblems,
+    early_kernel_basis: earlyKernelBasis,
+    ...extra,
+    resume_file: `${workdir}/RESUME.md`,
+    note,
+  }
+}
+
 async function finishRepairLoop() {
   const reachedAll = goalIndex >= goals.length
   if (iteration - iterationBase >= ITERATION_CAP && !reachedAll && !stopped) {
@@ -3286,9 +3255,8 @@ async function finishRepairLoop() {
 
   if (stopped) {
     const summary = await shell('stop-report', 'Repair',
-      `bash "${PLUGIN}/scripts/env/python.sh" run/stop_conditions.py "${workdir}" --milestones "${milestonesArg}"\n` +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`stop: ${stopReason} - the goal is structurally unreachable. Resumable.`)}`,
+      `bash "${PLUGIN}/scripts/env/python.sh" run/stop_conditions.py "${workdir}" --milestones "${milestonesArg()}"\n` +
+      journalCmd('note', `stop: ${stopReason} - the goal is structurally unreachable. Resumable.`),
       {
         type: 'object',
         properties: {
@@ -3302,40 +3270,26 @@ async function finishRepairLoop() {
         (depth?.uniq ? ` · deepest boot: ${depth.uniq} distinct console lines (iteration ${depth.iteration ?? '-'})` : ''))
 
     await shell('write-resume', 'Repair',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/make_resume.py "${workdir}" ` +
-      `--milestones ${shq(milestonesArg)} ` +
-      `--command ${shq(`/bootweaver:start ${target}`)} || true\n` +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-      `${shq(`stop (${stopReason}) - RESUME.md written. Before resuming, read the "Execution state moved = unchanged" rows first.`)} || true`,
+      resumeCmd() + '\n' +
+      journalCmd('note', `stop (${stopReason}) - RESUME.md written. Before resuming, read the "Execution state moved = unchanged" rows first.`),
       OK_SCHEMA)
     const stopBypass = await stopBypassState()
     await shell('session-close-stop', 'Repair',
-      (stopBypass.count > 0
-        ? `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-          `${shq(`at the stop (${stopReason}): verify_ok observed, ${bypassText(stopBypass.count)} (mark F) in the ledger - reached_bypassed`)} || true\n`
-        : '') +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" session-end ` +
-      `${shq('/bootweaver:start')} ` +
-      `${shq(`stop ${stopReason} · reached ${observedCount()}/${goals.length} · iteration ${iteration}`)} || true`,
+      closeSessionCmd(`the stop (${stopReason})`, stopBypass,
+        `stop ${stopReason} · reached ${observedCount()}/${goals.length} · iteration ${iteration}`),
       OK_SCHEMA)
     log(`[bootweaver] stop: handover written to ${workdir}/RESUME.md.`)
     log(`[bootweaver] stop: Next: ${nextAction(stopReason)}`)
-    const result = {
-      success: false, stopped: true, stop_reason: stopReason,
-      iterations_run: iteration, iterations_this_invocation: iteration - iterationBase, iteration_start: iterationBase + 1,
-      goals, reached_milestones: reachedGoals(),
-      passed_over: goals.filter(g => passedOverMilestones.has(g)),
-      milestone_states: milestoneStates(goals, observedMilestones, stopBypass.count ?? 0), autoboot: autobootState,
+    const result = incompleteResult({
+      stopped: true, stop_reason: stopReason,
+      milestone_states: milestoneStates(goals, observedMilestones, stopBypass.count ?? 0),
       verify_bypass: stopBypass,
-      milestone_token_problems: tokenProblems,
-      early_kernel_basis: earlyKernelBasis,
       best_milestone: summary?.best_milestone ?? null,
       best_progress: depth,
       tried_changes: summary?.tried_changes ?? [],
-      resume_file: `${workdir}/RESUME.md`,
       note: 'Do not report this as verified. It is an honest incomplete run; Next: run the same command again and it continues. ' +
             `What was tried and what is left is in ${workdir}/RESUME.md.`,
-    }
+    })
     await writeResult(stopResultSummary(result))
     return result
   }
@@ -3343,32 +3297,19 @@ async function finishRepairLoop() {
   if (!reachedAll) {
     const capBypass = await stopBypassState()
     await shell('resume-iteration-cap', 'Repair',
-      `bash "${PLUGIN}/scripts/env/python.sh" records/make_resume.py "${workdir}" ` +
-      `--milestones ${shq(milestonesArg)} ` +
-      `--command ${shq(`/bootweaver:start ${target}`)} || true\n` +
-      (capBypass.count > 0
-        ? `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" note ` +
-          `${shq(`at the iteration cap: verify_ok observed, ${bypassText(capBypass.count)} (mark F) in the ledger - reached_bypassed`)} || true\n`
-        : '') +
-      `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" session-end ` +
-      `${shq('/bootweaver:start')} ` +
-      `${shq(`runtime iteration cap (${ITERATION_CAP}) · reached ${observedCount()}/${goals.length}`)} || true`,
+      resumeCmd() + '\n' +
+      closeSessionCmd('the iteration cap', capBypass,
+        `runtime iteration cap (${ITERATION_CAP}) · reached ${observedCount()}/${goals.length}`),
       OK_SCHEMA)
     log(`[bootweaver] stop: iteration cap - handover written to ${workdir}/RESUME.md.`)
     log(`[bootweaver] stop: Next: ${nextAction('RUNTIME_ITERATION_CAP')}`)
-    const result = {
-      success: false, stopped: false, stop_reason: 'RUNTIME_ITERATION_CAP',
-      iterations_run: iteration, iterations_this_invocation: iteration - iterationBase, iteration_start: iterationBase + 1,
-      goals, reached_milestones: reachedGoals(),
-      passed_over: goals.filter(g => passedOverMilestones.has(g)),
-      milestone_states: milestoneStates(goals, observedMilestones, capBypass.count ?? 0), autoboot: autobootState,
+    const result = incompleteResult({
+      stopped: false, stop_reason: 'RUNTIME_ITERATION_CAP',
+      milestone_states: milestoneStates(goals, observedMilestones, capBypass.count ?? 0),
       verify_bypass: capBypass,
-      milestone_token_problems: tokenProblems,
-      early_kernel_basis: earlyKernelBasis,
-      resume_file: `${workdir}/RESUME.md`,
       note: `The runtime iteration cap (${ITERATION_CAP}). Not a verdict that the goal is unreachable; Next: run again and it ` +
             `continues. What was tried is in ${workdir}/RESUME.md.`,
-    }
+    })
     await writeResult(stopResultSummary(result))
     return result
   }
@@ -3423,23 +3364,14 @@ async function verify() {
       `bash "${PLUGIN}/scripts/env/python.sh" verify/make_negative_image.py "$WD" > "$WD/.negative_image.json"; MK=$?\n` +
       `cat "$WD/.negative_image.json"; rm -f "$WD/.negative_image.json"\n` +
       `if [ $MK -ne 0 ]; then echo "negative_iteration=skipped make_negative_image.py exit=$MK"; exit 0; fi\n` +
-      `# run_emulator.sh overwrites these at the workspace root: put them back afterwards, so the\n` +
-      `# damaged-storage run never reads as the last real iteration.\n` +
+      `# run_emulator.sh overwrites these at the workspace root: restore them so this run never reads as the last real iteration.\n` +
       `for f in execution_state.json execution_state.prev.json input_summary.json; do\n` +
       `  [ -f "$WD/$f" ] && cp "$WD/$f" "$WD/$f.pre_negative"\n` +
       `done\n` +
       `STORAGE_IMAGE="$WD/storage/storage_negative.img" TIMEOUT=${RUN_TIMEOUT} TIMEOUT_PROBE=0 \\\n` +
       `  bash "${PLUGIN}/scripts/run/run_emulator.sh" "$WD" ${machine} ${shq(bootloader_path)} help $N ` +
-      `${shq(activeSurface)} ${shq(milestonesArg)} >/dev/null 2>"$WD/logs/qemu_negative.stderr.txt"; RC=$?\n` +
-      `# The guest console of that iteration: the UART plus the kernel log, as everywhere else.\n` +
-      `# Saved as avb_negative.txt and NOT as console_$N.txt - the verifier would take that for\n` +
-      `# the latest iteration.\n` +
-      `# kernel_N.log holds "<kernel_seconds> <text>" lines and only the text is the guest's: the\n` +
-      `# intact iteration is judged with that prefix taken off (check_provenance.read_guest_console), so it\n` +
-      `# comes off here too. Left on, one and the same line is a different shape in the two runs and\n` +
-      `# every failure line the intact run printed as well reads as NEW - a corrupted image the\n` +
-      `# firmware never rejected would be reported as rejected. (The sed is that function's _KLINE.)\n` +
-      `# A UART console with no final newline would otherwise swallow the first kernel line.\n` +
+      `${shq(activeSurface)} ${shq(milestonesArg())} >/dev/null 2>"$WD/logs/qemu_negative.stderr.txt"; RC=$?\n` +
+      `# Guest console (UART, newline-terminated, plus kernel-log text without its timestamp, as check_provenance.read_guest_console reads the intact run), saved as avb_negative.txt, not console_$N.txt.\n` +
       `{ cat "$WD/logs/console_$N.txt" 2>/dev/null\n` +
       `  [ -n "$(tail -c 1 "$WD/logs/console_$N.txt" 2>/dev/null)" ] && echo\n` +
       `  LC_ALL=C sed -E 's/^[[:space:]]*[0-9]+(\\.[0-9]+)?[[:space:]]//' "$WD/logs/kernel_$N.log" 2>/dev/null; } ` +
@@ -3473,11 +3405,11 @@ async function verify() {
         `(this does not mean it passed).`)
   }
   await shell('verify-negative-record', 'Verify',
-    `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" decision ${shq('negative test')} ` +
-    `${shq(negative.performed ? `run (iteration number ${NEG_RUN}, console ${negative.console_bytes} bytes)` : 'not run')} ` +
-    `${shq(negative.performed
-            ? `after verification, one bit of a storage-image copy was corrupted and the run repeated - cost: 1 iteration + storage-image copy + verify.py re-measurement`
-            : negative.reason)} || true`,
+    journalCmd('decision', 'negative test',
+      negative.performed ? `run (iteration number ${NEG_RUN}, console ${negative.console_bytes} bytes)` : 'not run',
+      negative.performed
+        ? `after verification, one bit of a storage-image copy was corrupted and the run repeated - cost: 1 iteration + storage-image copy + verify.py re-measurement`
+        : negative.reason),
     OK_SCHEMA)
 
   const hashEngineMeasured = hashEngineSummary(stage1?.verify_bypass)
@@ -3538,7 +3470,7 @@ async function exportArtifact(v) {
     `bash "${PLUGIN}/scripts/records/journal.sh" "${workdir}" session-end ` +
     `${shq('/bootweaver:start')} ` +
     `${shq(`${verdict} (${passes}/${PROVENANCE_CHECKS}) · ${goalLabel} · ${bypassText(bypassCount)} · ` +
-           `reached ${goals.filter(g => observedMilestones.has(g)).length}/${goals.length} · iteration ${iteration}`)} || true`,
+           `reached ${observedCount()}/${goals.length} · iteration ${iteration}`)} || true`,
     OK_SCHEMA)
 
   return {
@@ -3547,7 +3479,7 @@ async function exportArtifact(v) {
     passes,
     target, goal_label: goalLabel, goals, stages: stagesNow,
     reached_milestones: reachedGoals(),
-    passed_over: goals.filter(g => passedOverMilestones.has(g)),
+    passed_over: passedOverGoals(),
     milestone_states: finalStates,
     autoboot: autobootState,
     early_kernel_basis: earlyKernelBasis,

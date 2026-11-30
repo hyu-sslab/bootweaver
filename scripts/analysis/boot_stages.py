@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / name) for name in ("lib",)]
-from common import profile_block, profile_path  # noqa: E402
+from common import profile_block, profile_path, write_json  # noqa: E402
 
 A64 = {
     "mrs_currentel": (0xFFFFFFE0, 0xD5384240),
@@ -1216,8 +1216,7 @@ def main() -> int:
             return 2
         out = args.out or os.path.join(os.path.dirname(os.path.abspath(args.merge[0])),
                                        "boot_stages.json")
-        with open(out, "w", encoding="utf-8") as fh:
-            json.dump(merged, fh, ensure_ascii=False, indent=2)
+        write_json(out, merged)
         if not args.quiet:
             print(f"boot_stages: {out}  ({len(args.merge)} merged, {len(merged['stages'])} stages)")
             for s_ in merged["stages"]:
@@ -1237,8 +1236,7 @@ def main() -> int:
 
     out = args.out or os.path.join(os.path.dirname(os.path.abspath(args.image)),
                                    "boot_stages.json")
-    with open(out, "w", encoding="utf-8") as fh:
-        json.dump(result, fh, ensure_ascii=False, indent=2)
+    write_json(out, result)
 
     if not args.quiet:
         print(f"boot_stages: {out}")

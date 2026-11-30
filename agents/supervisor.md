@@ -181,7 +181,7 @@ It cannot change a premise the emulator was *built on*:
 When the premise is wrong, a fixer can only ever treat the symptom. NOPing the
 instruction that corrupts a register, when the real problem is that the image was
 entered at the wrong exception level, leaves the next symptom waiting. That is how
-a run spends sixty iterations on one unchanging execution state.
+a run spends many iterations on one unchanging execution state.
 
 ### When to look
 
@@ -227,10 +227,10 @@ one device - the values are not yours, derive them from your target):
 
 ### Routing `revert` — taking a bypass back out
 
-A bypass is a hypothesis about the hardware. Some of them are wrong, and until
-now nothing could remove one: every later change then rested on a model already
-known to be false, and the bypass list that verification item 5 reports stopped
-being an honest account of the emulator.
+A bypass is a hypothesis about the hardware. Some of them are wrong. One that
+stayed would leave every later change resting on a model already known to be
+false, and the bypass list that verification item 5 reports would stop being an
+honest account of the emulator.
 
 Shape only (example of the shape from one device - the values are not yours, derive them from
 your target):

@@ -1,18 +1,19 @@
 # INPUT: example input slot table (SM-S921N)
 
-> Reference input for the SM-S921N example. `/bootweaver:start` writes `INPUT.md` in each workspace. Values belong to this device and are not reused for other firmware; `EXPECTED_OUTPUT.txt` is the console
-> observed on it, not a pass criterion.
+> Reference input for the SM-S921N example. `/bootweaver:start` writes `INPUT.md` in each workspace. Values belong to
+> this device and are not reused for other firmware; `EXPECTED_OUTPUT.txt` is the console observed on it, not a pass
+> criterion.
 
 | Slot | Value |
 |---|---|
-| track | 1 |
-| autonomous | true |
 | model | SM-S921N |
-| soc | Exynos 2400 (ARMv9) |
 | build | S921NKSUEDZDR |
-| target | A (help) |
-| bl3_path | /path/to/<carved BL3 image> |
-| workdir | /path/to/workdir |
-| has_el3_guess | false |
-| has_el2_guess | true |
-| qemu_dir | ~/qemu-build/qemu-10.2.2 |
+| target | bootloader |
+| bootloader_path | /path/to/<carved BL3 image> |
+| has_super | unknown |
+| has_super_evidence | unknown |
+| arch | arm64 |
+| arch_basis | emulator.c models an AArch64 CPU; `--detect-arch` output unknown |
+| bl_surface | shell |
+| soc_family | exynos |
+| soc_family_evidence | Exynos 2400 (SM-S921N) |

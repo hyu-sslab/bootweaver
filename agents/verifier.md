@@ -196,7 +196,7 @@ Two of them still deserve a sentence in your report when they fail:
   counts as the kernel side on eMMC; the storage label follows the storage - do not
   call an eMMC boot a "UFS controller" problem.)
 
-The record item now also checks the ledger itself: an empty Side effects / `(none recorded)`,
+The record item also checks the ledger itself: an empty Side effects / `(none recorded)`,
 meta vocabulary, patch-table rows tagged `/* bypass:<id> */` against entry
 numbers, and a labelled (mark F) hash, digest or signature change with no
 `hash_engine` row in `ANALYSIS.md` (rule 5 above). Report what it found; it does not
