@@ -162,6 +162,17 @@ async function main() {
     check('E: core patch failure -> BLOCKED_BUILD, no emulator build', r2.result?.stop_reason === 'BLOCKED_BUILD' && !r2.calls.some(c => c.label === 'build'), JSON.stringify(r2.result))
   })
 
+  // ---------------------------------------------------------------- NR: the run step returns no execution record
+  await block('NR', async () => {
+    const r = await run(fn, BASE_ARGS, responder({ obs: () => null }))
+    const runs = r.calls.filter(c => /^run-1(-retry)?$/.test(c.label)).map(c => c.label)
+    check('NR: a missing execution record is run once more', JSON.stringify(runs) === JSON.stringify(['run-1', 'run-1-retry']), runs.join(','))
+    check('NR: missing twice -> BLOCKED_ENV', r.result?.stop_reason === 'BLOCKED_ENV', JSON.stringify(r.result))
+    check('NR: nothing is classified or repaired without an execution record', !r.calls.some(c => /^(supervisor|classify)-|-fixer-/.test(c.label)), r.calls.map(c => c.label).join(' '))
+    const r2 = await run(fn, { ...BASE_ARGS, runtime_iteration_cap: 1 }, responder({ obs: (n, retry) => retry ? mkObs() : null }))
+    check('NR: a record returned on the retry is used and the iteration continues', r2.result?.stop_reason !== 'BLOCKED_ENV' && r2.calls.some(c => /^supervisor-1$/.test(c.label)), JSON.stringify(r2.result) + ' / ' + r2.calls.map(c => c.label).join(' '))
+  })
+
   // ---------------------------------------------------------------- F: iteration numbering after qemu_abort
   await block('F', async () => {
     const seq = []

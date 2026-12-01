@@ -33,6 +33,8 @@ let archUnresolved = false
 let archBasis   = []
 let archProbe   = null
 const PLUGIN    = posix(args?.plugin_dir) ?? '${CLAUDE_PLUGIN_ROOT}'
+// Plugin agents are registered under the plugin's namespace (`bootweaver:<agent>`).
+const pluginAgent = name => `bootweaver:${name}`
 const PLUGIN_ROOT = String(PLUGIN).replace(/\/+$/, '')
 const abs = rel => (/^([A-Za-z]:)?\//.test(String(rel)) ? String(rel) : `${PLUGIN_ROOT}/${rel}`)
 const ITERATION_CAP = Number(args?.runtime_iteration_cap ?? 120)
@@ -690,7 +692,7 @@ function buildPrompt(diagnosis) {
   `   ${syncCmd()}\n` +
   `   ${NINJA_CMD}\n` +
   `5. A build error must be reported verbatim with build_ok=false. Never guess a fix.\n` +
-  `6. Confirm registration: qemu-system-aarch64 -M help | grep ${machine}\n` +
+  `6. Confirm registration: bash "${PLUGIN}/scripts/build/build_qemu.sh" --list-machines | grep ${machine}\n` +
   `7. Ensure ${workdir}/emulator/bypass_records.md exists (header only is fine).\n` +
   `   That file is user-facing.\n` + DOC_STYLE +
   `8. bash "${PLUGIN}/scripts/env/python.sh" records/record.py "${workdir}" metric phase=Build ` +
@@ -1056,7 +1058,7 @@ function recordPromptCmd(text) {
     `rm -f "${file}"`
 }
 
-const NINJA_CMD = 'cd ~/qemu-build/qemu-10.2.2/build && ninja qemu-system-aarch64'
+const NINJA_CMD = `bash "${PLUGIN}/scripts/build/build_qemu.sh"`
 const syncCmd = () => `bash "${PLUGIN}/scripts/build/sync_emulator.sh" "${workdir}" ${machine}`
 const syncAndBuildCmd = () => `${syncCmd()} && (${NINJA_CMD})`
 
@@ -1919,7 +1921,7 @@ function escalationFocus(base) {
 async function runEscalation(iteration, goal, obs, tag, focus) {
   focus = escalationFocus(focus)
   const esc = await agent(escalationPrompt(iteration, goal, obs, focus),
-    { agentType: 'firmware-analyzer', schema: ANALYST_SCHEMA,
+    { agentType: pluginAgent('firmware-analyzer'), schema: ANALYST_SCHEMA,
       label: `escalate-${iteration}${tag}`, phase: 'Repair' }
   )
   const measured = await shell(`derived-${iteration}${tag}`, 'Repair',
@@ -2366,7 +2368,7 @@ async function settleStages(blockers) {
     log(`[bootweaver] analyze: no stage has a settled load base and ${open.length} are unconfirmed (${open.map(x => x.name).join(', ')}) ` +
         `- deriving once more from the candidates and the rejected anchors.`)
     const redo = await agent(rederivePrompt(open),
-      { agentType: 'firmware-analyzer', schema: ANALYST_SCHEMA, label: 'analyze-rederive', phase: 'Analyze' })
+      { agentType: pluginAgent('firmware-analyzer'), schema: ANALYST_SCHEMA, label: 'analyze-rederive', phase: 'Analyze' })
     if (redo?.arch_supported === false) {
       blockers.push(archBlocker())
     } else if (Array.isArray(redo?.stages) && redo.stages.length) {
@@ -2483,7 +2485,7 @@ async function checkMilestoneTokens() {
     } else if (found.length) {
       log(`[bootweaver] analyze: the milestone token file does not match the milestone list - ${found.join(' / ')}. Giving the exact milestone names for one correction.`)
       await agent(tokenFixPrompt(found),
-        { agentType: 'firmware-analyzer', schema: ANALYST_SCHEMA, label: 'analyze-tokens', phase: 'Analyze' })
+        { agentType: pluginAgent('firmware-analyzer'), schema: ANALYST_SCHEMA, label: 'analyze-tokens', phase: 'Analyze' })
       tokenAnswer = await shell('milestone-token-recheck', 'Analyze', tokenCheckCmd(), TOKEN_CHECK_SCHEMA)
       found = tokenProblemsOf(tokenAnswer)
     }
@@ -2509,7 +2511,7 @@ async function analyzeFirmware() {
   if (stop) return stop
   await stageKernelAssets()
   prior = await agent(priorAnalysisPrompt(),
-    { agentType: 'firmware-analyzer', schema: ANALYST_SCHEMA, label: 'analyze', phase: 'Analyze' })
+    { agentType: pluginAgent('firmware-analyzer'), schema: ANALYST_SCHEMA, label: 'analyze', phase: 'Analyze' })
   const { blockers, koUnconfirmed } = priorBlockers()
   await settleStages(blockers)
   if (blockers.length) {
@@ -2658,6 +2660,16 @@ function creditObservedMilestones(obs) {
 
 async function checkRunOutcome(ctx) {
   const { obs } = ctx
+  if (obs == null) {
+    log(`[bootweaver] repair: iteration ${iteration}: ★ BLOCKED_ENV: the run step returned no execution record twice. ` +
+        `Check the session, then run /bootweaver:start again to resume.`)
+    await shell(`run-missing-${iteration}`, 'Repair',
+      recordBlockerCmd('BLOCKED_ENV', `iteration ${iteration}: the run step returned no execution record`,
+        `stopped: iteration ${iteration} produced no execution record - not counted as a firmware result`),
+      OK_SCHEMA)
+    stopped = true; stopReason = 'BLOCKED_ENV'
+    return 'break'
+  }
   if (obs?.run_fault === true) {
     log(`[bootweaver] repair: iteration ${iteration}: QEMU exited abnormally - after console output, so an emulator defect (qemu_abort)`)
     await shell(`run-fault-${iteration}`, 'Repair',
@@ -2785,7 +2797,7 @@ async function deriveMemoryLogPlan(ctx) {
       log(`[bootweaver] repair: iteration ${iteration}: memory-dump region derived - ${JSON.stringify(plan.plan ?? {})} ` +
           `(the kernel log is read from RAM from the next iteration)`)
       await agent(memoryLogEvidencePrompt(iteration, plan),
-        { agentType: 'firmware-analyzer', schema: OK_SCHEMA, label: `memory-log-evidence-${iteration}`, phase: 'Repair' })
+        { agentType: pluginAgent('firmware-analyzer'), schema: OK_SCHEMA, label: `memory-log-evidence-${iteration}`, phase: 'Repair' })
     } else if (plan && plan.present !== true && plan.reason) {
       log(`[bootweaver] repair: iteration ${iteration}: memory-dump region not derived yet - ${plan.reason}`)
     }
@@ -2855,7 +2867,7 @@ async function readDerivedHangs(ctx) {
 async function superviseIteration(ctx) {
   const { goal, obs } = ctx
   ctx.sup = await agent(supervisorPrompt(iteration, goal, obs, ctx.derivedTable),
-    { agentType: 'supervisor', schema: SUPERVISOR_SCHEMA, label: `supervisor-${iteration}`,
+    { agentType: pluginAgent('supervisor'), schema: SUPERVISOR_SCHEMA, label: `supervisor-${iteration}`,
       phase: 'Repair', model: 'opus', effort: obs?.needs_layer_review ? 'high' : 'medium' })
   ctx.route = ctx.sup?.route ?? 'fault-classifier'
   if (obs?.stop === true && ctx.route !== 'stop') {
@@ -3053,7 +3065,7 @@ async function classifyBootHang(ctx) {
   const guestResetNoKernel = obs?.guest_reset_signal === true &&
     !(obs?.milestones_reached ?? []).includes('early_kernel')
   ctx.cls = await agent(classifierPrompt(iteration, goal, obs, ctx.derivedTable, sup, guestResetNoKernel),
-    { agentType: 'fault-classifier', schema: CLASSIFIER_SCHEMA, label: `classify-${iteration}`, phase: 'Repair' })
+    { agentType: pluginAgent('fault-classifier'), schema: CLASSIFIER_SCHEMA, label: `classify-${iteration}`, phase: 'Repair' })
   ctx.hang = ctx.cls?.category ?? 'unknown'
   ctx.ranked = (ctx.cls?.fixer_ranking ?? [])
     .filter(f => KNOWN_FIXERS.includes(f?.fixer))
@@ -3120,7 +3132,7 @@ async function repairWithFixers(ctx) {
   for (const candidate of candidates) {
     chosen = candidate
     const attempt = await agent(fixerPrompt(iteration, goal, obs, cls, ctx.derivedTable, sup, declined),
-      { agentType: candidate, schema: FIXER_SCHEMA, label: `${candidate}-${iteration}`, phase: 'Repair' }
+      { agentType: pluginAgent(candidate), schema: FIXER_SCHEMA, label: `${candidate}-${iteration}`, phase: 'Repair' }
     )
     if (attempt && !attempt.not_mine && !attempt.no_new_change && attempt.change) {
       fix = attempt
@@ -3196,16 +3208,22 @@ async function repairIterationSteps(ctx) {
   return await repairWithFixers(ctx)
 }
 
-async function runRepairIteration(goal) {
-  const obs = await shell(`run-${iteration}`, 'Repair',
-    `${MAX_EXCEPTIONS > 0 ? `MAX_EXCEPTIONS=${MAX_EXCEPTIONS} ` : ''}TIMEOUT=${RUN_TIMEOUT} ` +
+function runIterationCmd(goal) {
+  return `${MAX_EXCEPTIONS > 0 ? `MAX_EXCEPTIONS=${MAX_EXCEPTIONS} ` : ''}TIMEOUT=${RUN_TIMEOUT} ` +
     `bash "${PLUGIN}/scripts/run/run_iteration.sh" "${workdir}" ${machine} ${iteration} ` +
     `${shq(goal)} ${shq(milestonesArg())} ${shq(bootloader_path)} help ${shq(activeSurface)}\n` +
     `\n# This prints ONE execution record, also saved to ${workdir}/execution_record.json.\n` +
     `# Relay it as-is. Do not merge, re-derive or adjust any field - above all\n` +
     `# stop and stop_reason, which the workflow enforces against your route.\n` +
-    `# kernel_log and host_log are file paths or null: relay a null as null, never as a path you made up.`,
-    RUN_SCHEMA)
+    `# kernel_log and host_log are file paths or null: relay a null as null, never as a path you made up.`
+}
+
+async function runRepairIteration(goal) {
+  let obs = await shell(`run-${iteration}`, 'Repair', runIterationCmd(goal), RUN_SCHEMA)
+  if (obs == null) {
+    log(`[bootweaver] repair: iteration ${iteration}: the run step returned no execution record - running it once more`)
+    obs = await shell(`run-${iteration}-retry`, 'Repair', runIterationCmd(goal), RUN_SCHEMA)
+  }
   const ctx = {
     goal, obs, newlyObserved: creditObservedMilestones(obs), route: null, sup: null, cls: null, ranked: [],
     analystNewFacts: -1, derivedRows: [], derivedTable: '', escalated: false,
@@ -3414,7 +3432,7 @@ async function verify() {
 
   const hashEngineMeasured = hashEngineSummary(stage1?.verify_bypass)
   const verifier = await agent(verifierPrompt({ negative, stage1, prep, vIteration, vTrace, hashEngineMeasured }),
-  { agentType: 'verifier', schema: VERIFIER_SCHEMA, label: 'verify', phase: 'Verify' })
+  { agentType: pluginAgent('verifier'), schema: VERIFIER_SCHEMA, label: 'verify', phase: 'Verify' })
   const passes = verifier?.final_passes ?? 0
   const verdict = verifier?.final_verdict ?? 'UNVERIFIED'
   const bypassCount = Math.max(Number(stage1?.verify_bypass?.count ?? 0),

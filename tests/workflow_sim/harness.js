@@ -21,7 +21,12 @@ function load(workflowPath, mutations) {
 async function run(fn, args, respond) {
   const calls = [], logs = [], phases = []
   const agent = async (prompt, opts = {}) => {
-    const call = { prompt, opts, label: opts.label ?? '', agentType: opts.agentType ?? null,
+    // Plugin agents resolve only under their namespace; a bare name would reach no agent or another plugin's.
+    if (opts.agentType != null && !String(opts.agentType).startsWith('bootweaver:')) {
+      throw new Error(`agentType without the bootweaver: namespace: ${opts.agentType}`)
+    }
+    const agentType = opts.agentType == null ? null : String(opts.agentType).slice('bootweaver:'.length)
+    const call = { prompt, opts, label: opts.label ?? '', agentType,
                    isShell: prompt.startsWith('Run the following commands exactly'), n: calls.length }
     calls.push(call)
     const r = await respond(call, calls)

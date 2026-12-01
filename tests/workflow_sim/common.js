@@ -10,6 +10,8 @@ const PJ = process.env.WORKFLOW_JS || path.join(repo, 'workflows', 'orchestratio
 const MUT = process.env.BOOTWEAVER_MUTATE || ''
 // Each mutation breaks one behavior of the workflow; the scenarios must notice.
 const MUTATIONS = {
+  'agent-type-without-namespace': [['const pluginAgent = name => `bootweaver:${name}`', 'const pluginAgent = name => name']],
+  'missing-run-record-not-stopped': [['  if (obs == null) {\n    log(`[bootweaver] repair: iteration ${iteration}: ★ BLOCKED_ENV', '  if (false) {\n    log(`[bootweaver] repair: iteration ${iteration}: ★ BLOCKED_ENV']],
   'classifier-without-soc-profile': [["familyContext() +\n    channelStateText() +\n    channelsText(obs, iteration) +\n    (obs?.run_fault === true", "channelStateText() +\n    channelsText(obs, iteration) +\n    (obs?.run_fault === true"]],
   'reached-goals-overreports': [["function reachedGoals() {\n  return goals.filter(g => observedMilestones.has(g))", "function reachedGoals() {\n  return goals.slice(0, goalIndex)"]],
   'surface-none-is-a-static-blocker': [["if (prior?.arch_supported === false) blockers.push(archBlocker())", "if (prior?.arch_supported === false) blockers.push(archBlocker())\nif (String(prior?.bl_surface ?? '').toLowerCase() === 'none') blockers.push(['BLOCKED_NO_INPUT_PATH', 'x'])"]],
@@ -164,7 +166,7 @@ function responder(cfg) {
     if ((m = /^detect-storage-(\d+)$/.exec(L))) return cfg.storageLog ? cfg.storageLog(Number(m[1])) : { hci_kind: 'unknown', basis: 'none', confidence: 'none' }
     if (L === 'build') return cfg.build ?? { build_ok: true, build_warnings: [] }
     if (/^rebuild-/.test(L)) return cfg.rebuild ?? { build_ok: true, build_warnings: [] }
-    if ((m = /^run-(\d+)$/.exec(L))) return cfg.obs(Number(m[1]))
+    if ((m = /^run-(\d+)(-retry)?$/.exec(L))) return cfg.obs(Number(m[1]), Boolean(m[2]))
     if (/^derived-peek-/.test(L)) return { total: 0, new: 0, hangs: [] }
     if (/^derived-\d+/.test(L)) return { total: 1, new: cfg.newRows ?? 1, hangs: [] }
     if (L.startsWith('supervisor-')) return (cfg.supervisor && cfg.supervisor(Number(L.split('-')[1]))) ?? { route: 'fault-classifier' }
