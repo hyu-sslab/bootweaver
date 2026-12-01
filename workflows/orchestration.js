@@ -20,6 +20,15 @@ function posix(value) {
   return typeof value === 'string' ? value.replace(/\\/g, '/') : value
 }
 
+// On Windows the scripts run in WSL and report WSL paths; agents read them through the Windows side.
+let wslDistro = null
+function hostPath(p) {
+  if (typeof p !== 'string' || !p.startsWith('/') || !/^[A-Za-z]:\//.test(String(workdir ?? ''))) return p
+  const drive = /^\/mnt\/([a-z])\/(.*)$/.exec(p)
+  if (drive) return `${drive[1].toUpperCase()}:/${drive[2]}`
+  return wslDistro ? `//wsl.localhost/${wslDistro}${p}` : p
+}
+
 const workdir   = posix(args?.workdir)
 const model     = args?.model
 const bootloader_path = posix(args?.bootloader_path)
@@ -706,7 +715,7 @@ function escalationPrompt(iteration, goal, obs, focus) {
     `The run is stalled or the boot hang is unrecognised.\n` +
     `Execution state: ${executionStateText(obs)}\n` +
     `Originating exception block: ${obs?.origin_block}\n` +
-    `Summary log: ${obs?.summary}\nFull trace: ${obs?.trace}\n` +
+    `Summary log: ${hostPath(obs?.summary)}\nFull trace: ${hostPath(obs?.trace)}\n` +
     channelsText(obs, iteration) +
     familyContext() + `\n` +
     (focus ? `FOCUS: ${focus}\n\n` : '') +
@@ -861,7 +870,7 @@ function classifierPrompt(iteration, goal, obs, derivedTable, sup, guestResetNoK
     `Originating exception block: ${obs?.origin_block}\n` +
     `Match on the ORIGIN. A storm's trailing FAR walks with every run and is not ` +
     `the boot hang; naming it produces a category no fixer can act on.\n` +
-    `Console: ${obs?.console}\nSummary: ${obs?.summary}\nFull trace if needed: ${obs?.trace}\n` +
+    `Console: ${hostPath(obs?.console)}\nSummary: ${hostPath(obs?.summary)}\nFull trace if needed: ${hostPath(obs?.trace)}\n` +
     `Registry: ${abs('rules/repair_rules.yaml')} - only these fixers exist: ` +
     `${KNOWN_FIXERS.join(', ')}\n` +
     `Knowledge tables: ${KNOWLEDGE}. Do not match ` +
@@ -1172,7 +1181,7 @@ function fixerContext(iteration, obs, cls, derivedTable, suspectPriorBypass) {
   return `Classification: ${cls?.category ?? 'unknown'}   Evidence: ${JSON.stringify(cls?.evidence ?? {})}\n` +
     `Execution state: ${executionStateText(obs)}\n` +
     (obs?.run_fault === true ? `QEMU assert (the guest had already printed): ${obs?.run_fault_line ?? '(not in stderr)'}\n` : '') +
-    `Console: ${obs?.console}\nSummary: ${obs?.summary}\nFull trace: ${obs?.trace}\n` +
+    `Console: ${hostPath(obs?.console)}\nSummary: ${hostPath(obs?.summary)}\nFull trace: ${hostPath(obs?.trace)}\n` +
     `Derived facts: ${analysisDoc}  (read it - the analyst appends there every iteration)\n` +
     `Boot hangs derived for this firmware:\n${derivedTable}\n` +
     familyContext() +
@@ -1223,9 +1232,9 @@ function channelsText(obs, n) {
   }
   const reported = k => obs != null && Object.prototype.hasOwnProperty.call(obs, k)
   const named = k => reported(k) && typeof obs[k] === 'string' && obs[k] !== ''
-  const kernelLog = reported('kernel_log') ? (named('kernel_log') ? obs.kernel_log : null)
+  const kernelLog = reported('kernel_log') ? (named('kernel_log') ? hostPath(obs.kernel_log) : null)
     : (n != null ? `${workdir}/logs/kernel_${n}.log` : null)
-  const hostLog = reported('host_log') ? (named('host_log') ? obs.host_log : null)
+  const hostLog = reported('host_log') ? (named('host_log') ? hostPath(obs.host_log) : null)
     : (n != null ? `${workdir}/logs/host_${n}.txt` : null)
   if (kernelLog && (named('kernel_log') || memoryLogPlanKnown || ch?.kernel_lines > 0)) {
     parts.push(`kernel log: ${kernelLog} - the memory-dump channel, GUEST evidence, one line per ` +
@@ -1361,6 +1370,7 @@ const RUN_SCHEMA = {
   type: 'object',
   properties: {
     run_ok: { type: 'boolean' },
+    wsl_distro: { type: ['string', 'null'] },
     run_fault: { type: 'boolean' },
     run_fault_line: { type: 'string' },
     run_error: { type: 'string' },
@@ -3224,6 +3234,7 @@ async function runRepairIteration(goal) {
     log(`[bootweaver] repair: iteration ${iteration}: the run step returned no execution record - running it once more`)
     obs = await shell(`run-${iteration}-retry`, 'Repair', runIterationCmd(goal), RUN_SCHEMA)
   }
+  if (typeof obs?.wsl_distro === 'string' && obs.wsl_distro) wslDistro = obs.wsl_distro
   const ctx = {
     goal, obs, newlyObserved: creditObservedMilestones(obs), route: null, sup: null, cls: null, ranked: [],
     analystNewFacts: -1, derivedRows: [], derivedTable: '', escalated: false,

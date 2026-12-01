@@ -15,6 +15,7 @@ case "$(uname -s 2>/dev/null)" in
         ;;
 esac
 
+BOOTWEAVER_FORWARD="QEMU"
 # shellcheck source=scripts/env/platform.sh
 . "$(dirname "$0")/platform.sh"
 

@@ -9,7 +9,7 @@ hdr "environment scripts: init cleanup layers, environment manifest, QEMU tree r
 IC="$(mktemp -d "$ROOT/init_clean.XXXXXX")"
 IC_PLUG="$IC/plug"
 mkdir -p "$IC_PLUG/scripts/env" "$IC_PLUG/scripts/build" "$IC_PLUG/.claude-plugin" "$IC/bin" "$IC/tmp" "$IC/site"
-for icf in env/purge_plugin_cache.sh env/clean_env.sh build/qemu_source.sh env/check_env.sh env/setup_env.sh build/sync_emulator.sh env/platform.sh; do
+for icf in env/purge_plugin_cache.sh env/purge_plugin_cache.py env/python.sh env/clean_env.sh build/qemu_source.sh env/check_env.sh env/setup_env.sh build/sync_emulator.sh env/platform.sh; do
     cp "$REPO/scripts/$icf" "$IC_PLUG/scripts/$icf"
 done
 printf '{"name":"bootweaver","version":"9.9.9"}\n' > "$IC_PLUG/.claude-plugin/plugin.json"
@@ -544,15 +544,28 @@ chk "an argument that is not a path stays as it is"    "$(tw 'code=BLOCKED_ENV')
 # end to end with a fake Git Bash and a fake wsl.exe
 WB="$ROOT/winbin"; mkdir -p "$WB"
 printf '#!/usr/bin/env bash\necho "MINGW64_NT-10.0-22631"\n' > "$WB/uname"; chmod +x "$WB/uname"
-cat > "$WB/wsl.exe" <<EOF
+# Like the real one: no environment crosses over, /mnt/c is the C: drive, uname is Linux inside.
+cat > "$WB/wsl.exe" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "\$@" > "$ROOT/argv.txt"
-a=(); for x in "\$@"; do a+=( "\${x/#\/mnt\/c\//$ROOT/c/}" ); done
-set -- "\${a[@]}"; [ "\$1" = "-e" ] && shift
-PATH="/usr/bin:/bin" exec "\$@"
+printf '%s\n' "$@" > "@ROOT@/argv.txt"
+printf '%s\n' "${MSYS_NO_PATHCONV:-unset}" > "@ROOT@/msys.txt"
+d=Ubuntu; [ "$1" = "-d" ] && { d=$2; shift 2; }
+[ "$1" = "-e" ] && shift
+a=(); for x in "$@"; do a+=( "${x//\/mnt\/c\//@ROOT@/c/}" ); done
+exec env -i HOME="$HOME" PATH="/usr/bin:/bin" WSL_DISTRO_NAME="$d" "${a[@]}"
 EOF
+sed -i.bak "s|@ROOT@|$ROOT|g" "$WB/wsl.exe"; rm -f "$WB/wsl.exe.bak"
 chmod +x "$WB/wsl.exe"
 mkdir -p "$ROOT/c/plug" "$ROOT/c/My Work/ws"; cp -R "$S" "$ROOT/c/plug/scripts"
+cp -R "$REPO/.claude-plugin" "$ROOT/c/plug/.claude-plugin"
+cat > "$ROOT/c/plug/scripts/env/probe.sh" <<'EOF'
+#!/usr/bin/env bash
+BOOTWEAVER_FORWARD="OWN_INPUT"
+. "$(dirname "$0")/platform.sh"
+printf 'uname=%s bridged=%s timeout=%s project=%s extra=%s own=%s unlisted=%s distro=%s\n' "$(uname -s)" \
+    "${BOOTWEAVER_BRIDGED:-}" "${TIMEOUT:-}" "${CLAUDE_PROJECT_DIR:-}" "${BOOTWEAVER_EXTRA:-}" "${OWN_INPUT:-}" \
+    "${UNLISTED:-}" "${WSL_DISTRO_NAME:-}"
+EOF
 
 PATH="$WB:$PATH" bash "$ROOT/c/plug/scripts/records/journal.sh" 'C:/My Work/ws' note "bridge" >/dev/null 2>&1
 chk "under Git Bash the call crosses over through wsl.exe" "$(head -1 "$ROOT/argv.txt")" "-e"
@@ -561,6 +574,19 @@ chk "after crossing over the file is really written"    "$([ -f "$ROOT/c/My Work
 
 PATH="$WB:$PATH" bash "$ROOT/c/plug/scripts/env/python.sh" records/record.py 'C:/My Work/ws' blocker code=T detail=d >/dev/null 2>&1
 chk "python goes through the bridge too" "$([ -s "$ROOT/c/My Work/ws/blockers.jsonl" ] && echo yes)" "yes"
+
+PR=$(PATH="$WB:$PATH" TIMEOUT=77 CLAUDE_PROJECT_DIR='C:/My Work/ws' BOOTWEAVER_EXTRA=/c/x OWN_INPUT=o UNLISTED=u \
+    bash "$ROOT/c/plug/scripts/env/probe.sh" 2>&1)
+chk "inside, the shell is Linux and marked as bridged" "$(echo "$PR" | grep -oE 'uname=[^ ]+ bridged=[^ ]*')" "uname=$(uname -s) bridged=1"
+chk "the variables the scripts read cross over, paths converted" \
+    "$(echo "$PR" | grep -oE 'timeout=.* own=[^ ]*')" "timeout=77 project=$ROOT/c/My Work/ws extra=$ROOT/c/x own=o"
+chk "a variable no script declared does not cross over (as with the real wsl.exe)" "$(echo "$PR" | grep -oE 'unlisted=[^ ]*')" "unlisted="
+chk "Git Bash path rewriting is off when wsl.exe starts" "$(cat "$ROOT/msys.txt")" "1"
+chk "the WSL distribution name is visible inside" "$(echo "$PR" | grep -oE 'distro=[^ ]*')" "distro=Ubuntu"
+
+CV=$(PATH="$WB:$PATH" CACHE_ROOT='C:/cache/bootweaver/bootweaver' REGISTRY='C:/reg.json' \
+    bash "$ROOT/c/plug/scripts/env/check_version.sh" 'C:/plug' 2>/dev/null)
+chk "the version check runs its Python inside WSL and prints JSON" "$(echo "$CV" | jeval - '"problems" in d')" "True"
 
 # Without wsl.exe it must fail honestly.
 NB="$ROOT/nowsl"; mkdir -p "$NB"; cp "$WB/uname" "$NB/"

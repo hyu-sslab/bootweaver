@@ -49,6 +49,11 @@ must survive).
 
 ---
 
+**Windows (Git Bash):** write `${CLAUDE_PLUGIN_ROOT}` with forward slashes (`C:/Users/...`) and keep it in double quotes; Claude Code may hand it over with backslashes, which bash strips. The scripts cross into WSL themselves.
+Exit code `78` from any script means `wsl.exe` was not found: stop and tell the user to run, once, in an administrator
+PowerShell `wsl --install -d Ubuntu-22.04`, restart Windows, open Ubuntu once to create the Linux user, then run
+`/bootweaver:init` again. `BOOTWEAVER_WSL_DISTRO=<name>` selects a distribution other than the default.
+
 ## Step 0 — Remove old versions first (L1, never skip)
 
 ```bash

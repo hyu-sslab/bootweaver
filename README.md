@@ -23,7 +23,8 @@ analyze → build → (run → classify → repair)* → verify → export
 ## Requirements
 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) with plugin support
-- Linux or WSL2 for the QEMU 10.2.2 build
+- Linux, or Windows with WSL2: on Windows the plugin's scripts run inside WSL by themselves (install it once with
+  `wsl --install -d Ubuntu-22.04`)
 - `python3`, `ninja`, `dtc`, `lz4`, `simg2img` (`/bootweaver:init` installs what is missing)
 - Your own firmware package, for example `BL_*.tar.md5` and `AP_*.tar.md5` (none is included)
 

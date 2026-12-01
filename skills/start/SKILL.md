@@ -28,12 +28,14 @@ the kernel and the DTB are loaded from the storage image by the firmware's own c
 Never pass `-kernel`, `-dtb` or `-initrd`, and never carve stages out of the container: the emulator opens the
 container once and copies each stage to its load address.
 
+**Windows (Git Bash):** write `${CLAUDE_PLUGIN_ROOT}` with forward slashes (`C:/Users/...`) and keep it in double quotes; Claude Code may hand it over with backslashes, which bash strips. The scripts cross into WSL themselves.
+
 ## Step 0 - Preflight checks
 
 | Check | Command | On failure |
 |---|---|---|
-| Plugin version | `bash ${CLAUDE_PLUGIN_ROOT}/scripts/env/check_version.sh` | `BLOCKED_VERSION`: update the plugin and restart Claude Code |
-| Environment | `bash ${CLAUDE_PLUGIN_ROOT}/scripts/env/check_env.sh` | `BLOCKED_ENV`: run `/bootweaver:init` |
+| Plugin version | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/env/check_version.sh"` | `BLOCKED_VERSION`: update the plugin and restart Claude Code |
+| Environment | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/env/check_env.sh"` | `BLOCKED_ENV`: run `/bootweaver:init` |
 | Work root | `WORKROOT=<cwd>/bootweaver/workspaces` exists | `BLOCKED_ENV`: run `/bootweaver:init` |
 
 Never install anything here. An `env_manifest.status` of `skipped` (QEMU set by environment variable) is recorded with
@@ -58,8 +60,8 @@ Next: /bootweaver:start [bootloader|early-kernel|rootfs]
 - New workspace folders: `firmware unpacked bootloader emulator logs notes storage artifact`.
 - Write `.bootweaver_version` at the root **only in a newly created workspace** (one line, the plugin version):
   ```bash
-  python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' \
-      "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json" > <WS>/.bootweaver_version
+  sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json" \
+      > <WS>/.bootweaver_version
   ```
   **Never write or overwrite it on resume**.
 - `journal.sh <WS> session-start "/bootweaver:start" "<goal>"`.

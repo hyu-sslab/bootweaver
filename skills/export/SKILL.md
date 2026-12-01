@@ -21,6 +21,8 @@ Output to the user is concise English. Do not coin terms: use boot hang, iterati
 
 ---
 
+**Windows (Git Bash):** write `${CLAUDE_PLUGIN_ROOT}` with forward slashes (`C:/Users/...`) and keep it in double quotes; Claude Code may hand it over with backslashes, which bash strips. The scripts cross into WSL themselves.
+
 ## Step 0 — Completion check (★ no export if incomplete)
 
 Read `<WS>/RESULT.md` first: execution goal, milestone states with evidence paths, the provenance verdict with its
@@ -46,12 +48,11 @@ If complete: `bash <PLUGIN>/scripts/records/journal.sh <WS> session-start "/boot
 
 ## Step 2 — Assemble the artifact (mechanical)
 
-Prebuilt QEMU: `~/qemu-build/qemu-10.2.2/build/qemu-system-aarch64`. Call `scripts/records/export_artifact.sh` with env
-parameters:
+The prebuilt QEMU (`~/qemu-build/qemu-10.2.2/build/qemu-system-aarch64` inside Linux or WSL) is found by the script
+itself; pass `QEMU=<binary>` only to override it. Call `scripts/records/export_artifact.sh` with env parameters:
 
 ```
 WS=<workspace> DEST=<dest> \
-QEMU=~/qemu-build/qemu-10.2.2/build/qemu-system-aarch64 \
 MACHINE=<machine name> \
 FAMILY=<soc_family from INPUT.md> \
 [SURFACE=shell|none] [INPUT_CMD=help] \

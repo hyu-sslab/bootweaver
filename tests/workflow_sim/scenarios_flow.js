@@ -173,6 +173,19 @@ async function main() {
     check('NR: a record returned on the retry is used and the iteration continues', r2.result?.stop_reason !== 'BLOCKED_ENV' && r2.calls.some(c => /^supervisor-1$/.test(c.label)), JSON.stringify(r2.result) + ' / ' + r2.calls.map(c => c.label).join(' '))
   })
 
+  // ---------------------------------------------------------------- W: Windows workspace, scripts in WSL
+  await block('W', async () => {
+    const obs = () => mkObs({ wsl_distro: 'Ubuntu', console: '/mnt/c/ws/logs/console_1.txt',
+      trace: '/home/u/.bootweaver/traces/run_1.log', kernel_log: '/mnt/c/ws/logs/kernel_1.log' })
+    const r = await run(fn, { ...BASE_ARGS, workdir: 'C:/ws', runtime_iteration_cap: 1 }, responder({ obs }))
+    const cls = byLabel(r, /^classify-1$/)[0]
+    check('W: a WSL drive path reaches the agent as a Windows path', !!cls && has(cls.prompt, 'Console: C:/ws/logs/console_1.txt') && has(cls.prompt, 'kernel log: C:/ws/logs/kernel_1.log'), cls ? cls.prompt.slice(0, 600) : r.calls.map(c => c.label).join(' '))
+    check('W: a path inside WSL reaches the agent through \\\\wsl.localhost', !!cls && has(cls.prompt, '//wsl.localhost/Ubuntu/home/u/.bootweaver/traces/run_1.log'), cls ? cls.prompt.slice(0, 600) : '')
+    const r2 = await run(fn, { ...BASE_ARGS, runtime_iteration_cap: 1 }, responder({ obs }))
+    const cls2 = byLabel(r2, /^classify-1$/)[0]
+    check('W: on Linux the paths are passed through unchanged', !!cls2 && has(cls2.prompt, 'Console: /mnt/c/ws/logs/console_1.txt'), cls2 ? cls2.prompt.slice(0, 400) : '')
+  })
+
   // ---------------------------------------------------------------- F: iteration numbering after qemu_abort
   await block('F', async () => {
     const seq = []

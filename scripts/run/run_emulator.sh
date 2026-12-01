@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # run_emulator.sh - run QEMU once on the whole bootloader container and write console, trace and execution_state.json.
+BOOTWEAVER_FORWARD="STORAGE_IMAGE STORAGE_WRITABLE TIMEOUT_PROBE QEMU MEM PROBE_MULT MEMORY_LOG_FLOOR MEMORY_LOG_CEILING"
 # shellcheck source=scripts/env/platform.sh
 . "$(dirname "$0")/../env/platform.sh"
 # shellcheck source=scripts/run/execution_state.sh

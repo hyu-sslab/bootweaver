@@ -98,6 +98,7 @@ execution_record = {
     "console": state.get("console", ""),
     "summary": state.get("summary", ""),
     "trace": state.get("trace", ""),
+    "wsl_distro": os.environ.get("WSL_DISTRO_NAME") if os.environ.get("BOOTWEAVER_BRIDGED") else None,
 
     "channels": {
         "uart_bytes": chan.get("uart_bytes", state.get("console_bytes", 0)),

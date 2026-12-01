@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # export_artifact.sh - assemble a finished workspace into a run-without-building reproduction artifact.
+BOOTWEAVER_FORWARD="WS DEST QEMU MACHINE FAMILY SURFACE INPUT_CMD RUN_TIMEOUT_S BUNDLE_FIRMWARE CONTAINER CPU MEM SMP SKIP_SUM_CHECK KENTRY_TOKEN PROMPT_TOKEN MON_ARGS STORAGE_ARGS"
 # shellcheck source=scripts/env/platform.sh
 . "$(dirname "$0")/../env/platform.sh"
 set -e
@@ -18,6 +19,7 @@ SURFACE="${SURFACE:-shell}"; FAMILY="${FAMILY:-}"; BUNDLE_FIRMWARE="${BUNDLE_FIR
 
 mkdir -p "$DEST"/{bin,firmware,emulator,scripts,evidence,docs}
 
+QEMU="${QEMU:-${QEMU_ROOT:-$HOME/qemu-build/qemu-10.2.2}/build/qemu-system-aarch64}"
 if [ -n "${QEMU:-}" ] && [ -x "$QEMU" ]; then
   cp "$QEMU" "$DEST/bin/qemu-system-aarch64"; echo "  bin/qemu-system-aarch64 (prebuilt)"
 else

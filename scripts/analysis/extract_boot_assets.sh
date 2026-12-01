@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # extract_boot_assets.sh - unpack the kernel boot assets (Image, DTB, initrd, super) from boot.img into <workdir>/storage.
+BOOTWEAVER_FORWARD="UNPACK_BOOTIMG"
 # shellcheck source=scripts/env/platform.sh
 . "$(dirname "$0")/../env/platform.sh"
 set -e

@@ -18,6 +18,10 @@ __to_wsl() {
     case "$1" in
         /mnt/*|/home/*|/root/*|/usr/*|/tmp/*|/var/*)
             printf '%s' "$1" ;;
+        //wsl.localhost/*/*|//wsl\$/*/*|\\\\wsl.localhost\\*|\\\\wsl\$\\*)
+            __unc=$(printf '%s' "$1" | tr "\\\\" "/")
+            __unc=${__unc#//*/*/}
+            printf '/%s' "$__unc" ;;
         [A-Za-z]:[/\\]*)
             __drive=$(printf '%s' "${1%%:*}" | tr '[:upper:]' '[:lower:]')
             __rest=${1#*:}
@@ -37,8 +41,23 @@ while [ "$__count" -gt 0 ]; do
     __count=$((__count - 1))
 done
 
+# wsl.exe passes no environment across, so the variables the scripts read travel as `env NAME=value` arguments.
+set -- bash "$__self" "$@"
+# A script adds its own inputs in BOOTWEAVER_FORWARD before sourcing this file.
+# shellcheck disable=SC2086
+for __v in TIMEOUT MAX_EXCEPTIONS MAX_HUNKS MAX_FILES KERNEL_TASK_REGEX EARLY_KERNEL_MIN_LINES CLEAN_MIN_AGE_SEC \
+           MIN_FREE_MB TRACE_KEEP CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT QEMU_ROOT QEMU_SRC QEMU_BUILD_ROOT \
+           QEMU_TARBALL TRACE_DIR ENV_MANIFEST ENV_STATE CACHE_ROOT REGISTRY ${BOOTWEAVER_FORWARD:-} \
+           $(compgen -e 2>/dev/null | grep '^BOOTWEAVER_' | grep -vxE 'BOOTWEAVER_(BRIDGED|WSL_DISTRO|FORWARD)'); do
+    [ -n "${!__v+x}" ] || continue
+    set -- "$__v=$(__to_wsl "${!__v}")" "$@"
+done
+set -- env BOOTWEAVER_BRIDGED=1 "$@"
+
+# Git Bash rewrites arguments that start with / into Windows paths before a Windows program sees them.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 if [ -n "${BOOTWEAVER_WSL_DISTRO:-}" ]; then
-    BOOTWEAVER_BRIDGED=1 exec wsl.exe -d "$BOOTWEAVER_WSL_DISTRO" -e bash "$__self" "$@"
+    exec wsl.exe -d "$BOOTWEAVER_WSL_DISTRO" -e "$@"
 else
-    BOOTWEAVER_BRIDGED=1 exec wsl.exe -e bash "$__self" "$@"
+    exec wsl.exe -e "$@"
 fi
