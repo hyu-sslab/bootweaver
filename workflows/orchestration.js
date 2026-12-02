@@ -1082,8 +1082,11 @@ function shell(label, phaseName, command, schema) {
   )
 }
 
+// The script runs from a file, not from stdin: a child that reads stdin (wsl.exe does) would eat its remaining lines.
+// A file also keeps bash 3.2 from misparsing a heredoc inside $(...).
 function inBash(script, orTrue = false) {
-  return `bash <<'BW_SH'${orTrue ? ' || true' : ''}\n${script}\nBW_SH`
+  return `BW_SH_FILE=$(mktemp) && cat > "$BW_SH_FILE" <<'BW_SH'\n${script}\nBW_SH\n` +
+    `bash "$BW_SH_FILE" </dev/null; BW_SH_RC=$?; rm -f "$BW_SH_FILE"; (exit $BW_SH_RC)${orTrue ? ' || true' : ''}`
 }
 
 function familyContext() {
@@ -1295,8 +1298,9 @@ function recordIterationCmd(iteration, goal, state, category, fixer, changeKey, 
       ? [`state_kernel_last=${Number(state?.kernel_last_time ?? 0)}`, `state_kernel_unique=${Number(state.kernel_uniq)}`]
       : []),
     `category=${shq(category ?? 'none')}`,
-    `fixer=${shq(fixer ?? 'none')}`,
-    `change_key=${shq(changeKey ?? 'none')}`,
+    // Absent, not 'none': readers treat any present value as a real fixer or change.
+    ...(fixer ? [`fixer=${shq(fixer)}`] : []),
+    ...(changeKey ? [`change_key=${shq(changeKey)}`] : []),
     `effect=${shq(effect)}`,
     `analyst_new_facts=${Number(analystFacts)}`,
     `fixer_no_new_change=${noNewChange === true}`,
@@ -2940,7 +2944,7 @@ async function withdrawBypass(ctx) {
         journalTryEnd(iteration, 'bypass_revert', sup?.revert?.reason ?? '',
                       `change of iteration ${revertIteration} removed`, obs?.summary ?? '') + `\n` +
         recordIterationCmd(iteration, goal, obs, 'bypass_revert', 'supervisor', key,
-                       'applied', ctx.analystNewFacts, false),
+                       'applied', ctx.analystNewFacts, false, sup?.revert?.reason),
         OK_SCHEMA)
       iterationLog.push({ iteration, goal, category: 'bypass_revert', fixer: 'supervisor',
                         change_key: key })
@@ -2985,7 +2989,7 @@ async function rebuildForLayer(ctx) {
                     sup?.build_change?.reason ?? '',
                     sup?.build_change?.change ?? '', obs?.summary ?? '') + `\n` +
       recordIterationCmd(iteration, goal, obs, 'build_layer', 'build', key,
-                     'applied', ctx.analystNewFacts, false),
+                     'applied', ctx.analystNewFacts, false, sup?.build_change?.reason ?? sup?.decision_note),
       OK_SCHEMA)
     iterationLog.push({ iteration, goal, category: 'build_layer', fixer: 'build',
                     change_key: key })
@@ -3138,7 +3142,7 @@ async function repairWithFixers(ctx) {
 
   let fix = null
   let chosen = candidates[0]
-  const declined = []
+  const declined = [], declineReasons = []
   for (const candidate of candidates) {
     chosen = candidate
     const attempt = await agent(fixerPrompt(iteration, goal, obs, cls, ctx.derivedTable, sup, declined),
@@ -3151,6 +3155,8 @@ async function repairWithFixers(ctx) {
     declined.push(`${candidate}(not_mine=${attempt?.not_mine === true}, ` +
                   `no_new_change=${attempt?.no_new_change === true})`)
     noteDecline(iteration, candidate, attempt)
+    const why = String(attempt?.rationale ?? '').replace(/\s+/g, ' ').trim()
+    if (why) declineReasons.push(`${candidate}: ${why}`)
     log(`[bootweaver] repair: iteration ${iteration}: ${candidate} declined ` +
         `(not_mine=${attempt?.not_mine === true}, no_new_change=${attempt?.no_new_change === true})`)
   }
@@ -3167,7 +3173,7 @@ async function repairWithFixers(ctx) {
       journalTryEnd(iteration, cls?.category ?? 'unknown', `every fixer declined (${declined.join('; ')})`,
                     'handed to firmware-analyzer re-analysis', obs?.summary ?? '') + `\n` +
       recordIterationCmd(iteration, goal, obs, cls?.category ?? 'unknown', null, null,
-                         'stall', ctx.analystNewFacts, true),
+                         'stall', ctx.analystNewFacts, true, declineReasons.join(' | ')),
       OK_SCHEMA)
     ctx.fixer = 'none (all declined)'; ctx.result = 'no change'
     return 'continue'

@@ -132,6 +132,15 @@ async function main() {
     const dec = byLabel(dx, /^decline-1$/)[0], ex = byLabel(dx, /^escalate-1-declined$/)[0], gl = labels(dx)
     check('V3: when every fixer declines, all three were asked and the firmware-analyzer is asked to derive it again, after them', FIXERS.every(f => gl.includes(f + '-1')) && !!ex && gl.indexOf('escalate-1-declined') > gl.indexOf('early-kernel-fixer-1') && has(ex.prompt, 'every fixer asked declined this boot hang'), gl.join(' '))
     check('V3: ... the iteration is a recorded stall with fixer_no_new_change=true and no apply step', !!dec && has(dec.prompt, 'try-end') && has(dec.prompt, 'handed to firmware-analyzer re-analysis') && has(dec.prompt, 'fixer_no_new_change=true') && has(dec.prompt, "effect='stall'") && !gl.some(l => /^apply-/.test(l)), dec && dec.prompt)
+    // the emitted record, executed for real: no fixer or change is named, and the decline reasons are the rationale
+    const dwd = mktmp('ws')
+    const drun = await run(fn, { ...A2, workdir: dwd, plugin_dir: repo }, responder(declineAll))
+    const dout = sh(cmdOf(byLabel(drun, /^decline-1$/)[0]), dwd, { PYTHONDONTWRITEBYTECODE: '1' })
+    const drow = (fs.readFileSync(path.join(dwd, 'iterations.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)))[0] || {}
+    check('V3: ... the stall record names no fixer and no change, carries the decline reasons, and is not flagged rationale_missing', dout.status === 0 && !('fixer' in drow) && !('change_key' in drow) && !drow.rationale_missing && has(String(drow.rationale), 'boot-flow-fixer: what writes this register is unknown'), JSON.stringify(drow) + dout.stderr)
+    const resume = spawnSync('python3', [path.join(repo, 'scripts', 'records', 'make_resume.py'), dwd], { encoding: 'utf8' })
+    const resumeText = (() => { try { return fs.readFileSync(path.join(dwd, 'RESUME.md'), 'utf8') } catch (e) { return resume.stdout } })()
+    check('V3: ... and RESUME.md does not warn about a missing reason for it', resume.status === 0 && !has(resumeText, 'not recorded') && !has(resumeText, 'without a reason'), resumeText.slice(-600) + resume.stderr)
     check('V3: ... and the run goes on (no stop of its own: exhaustion is the stop condition\'s call)', gl.includes('run-2') && !['EXHAUSTED', 'BLOCKED_BUILD'].includes(dx.result?.stop_reason), JSON.stringify(dx.result?.stop_reason))
     // the shared rules state the limit every fixer is held to
     const fp = (byLabel(dx, /^machine-file-fixer-1$/)[0] || {}).prompt

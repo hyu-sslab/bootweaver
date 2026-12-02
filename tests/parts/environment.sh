@@ -544,10 +544,12 @@ chk "an argument that is not a path stays as it is"    "$(tw 'code=BLOCKED_ENV')
 # end to end with a fake Git Bash and a fake wsl.exe
 WB="$ROOT/winbin"; mkdir -p "$WB"
 printf '#!/usr/bin/env bash\necho "MINGW64_NT-10.0-22631"\n' > "$WB/uname"; chmod +x "$WB/uname"
-# Like the real one: no environment crosses over, /mnt/c is the C: drive, uname is Linux inside.
+# Like the real one: no environment crosses over, /mnt/c is the C: drive, uname is Linux inside,
+# and stdin is pumped across whether or not the Linux side reads it.
 cat > "$WB/wsl.exe" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "@ROOT@/argv.txt"
+if [ ! -t 0 ]; then cat > "@ROOT@/wsl_stdin"; exec < "@ROOT@/wsl_stdin"; fi
 printf '%s\n' "${MSYS_NO_PATHCONV:-unset}" > "@ROOT@/msys.txt"
 d=Ubuntu; [ "$1" = "-d" ] && { d=$2; shift 2; }
 [ "$1" = "-e" ] && shift
@@ -567,16 +569,16 @@ printf 'uname=%s bridged=%s timeout=%s project=%s extra=%s own=%s unlisted=%s di
     "${UNLISTED:-}" "${WSL_DISTRO_NAME:-}"
 EOF
 
-PATH="$WB:$PATH" bash "$ROOT/c/plug/scripts/records/journal.sh" 'C:/My Work/ws' note "bridge" >/dev/null 2>&1
+PATH="$WB:$PATH" bash "$ROOT/c/plug/scripts/records/journal.sh" 'C:/My Work/ws' note "bridge" </dev/null >/dev/null 2>&1
 chk "under Git Bash the call crosses over through wsl.exe" "$(head -1 "$ROOT/argv.txt")" "-e"
 chk "a path with a space stays one argument" "$(grep -c '^/mnt/c/My Work/ws$' "$ROOT/argv.txt")" "1"
 chk "after crossing over the file is really written"    "$([ -f "$ROOT/c/My Work/ws/JOURNAL.md" ] && echo yes)" "yes"
 
-PATH="$WB:$PATH" bash "$ROOT/c/plug/scripts/env/python.sh" records/record.py 'C:/My Work/ws' blocker code=T detail=d >/dev/null 2>&1
+PATH="$WB:$PATH" bash "$ROOT/c/plug/scripts/env/python.sh" records/record.py 'C:/My Work/ws' blocker code=T detail=d </dev/null >/dev/null 2>&1
 chk "python goes through the bridge too" "$([ -s "$ROOT/c/My Work/ws/blockers.jsonl" ] && echo yes)" "yes"
 
 PR=$(PATH="$WB:$PATH" TIMEOUT=77 CLAUDE_PROJECT_DIR='C:/My Work/ws' BOOTWEAVER_EXTRA=/c/x OWN_INPUT=o UNLISTED=u \
-    bash "$ROOT/c/plug/scripts/env/probe.sh" 2>&1)
+    bash "$ROOT/c/plug/scripts/env/probe.sh" </dev/null 2>&1)
 chk "inside, the shell is Linux and marked as bridged" "$(echo "$PR" | grep -oE 'uname=[^ ]+ bridged=[^ ]*')" "uname=$(uname -s) bridged=1"
 chk "the variables the scripts read cross over, paths converted" \
     "$(echo "$PR" | grep -oE 'timeout=.* own=[^ ]*')" "timeout=77 project=$ROOT/c/My Work/ws extra=$ROOT/c/x own=o"
@@ -585,8 +587,29 @@ chk "Git Bash path rewriting is off when wsl.exe starts" "$(cat "$ROOT/msys.txt"
 chk "the WSL distribution name is visible inside" "$(echo "$PR" | grep -oE 'distro=[^ ]*')" "distro=Ubuntu"
 
 CV=$(PATH="$WB:$PATH" CACHE_ROOT='C:/cache/bootweaver/bootweaver' REGISTRY='C:/reg.json' \
-    bash "$ROOT/c/plug/scripts/env/check_version.sh" 'C:/plug' 2>/dev/null)
+    bash "$ROOT/c/plug/scripts/env/check_version.sh" 'C:/plug' </dev/null 2>/dev/null)
 chk "the version check runs its Python inside WSL and prints JSON" "$(echo "$CV" | jeval - '"problems" in d')" "True"
+
+# A workflow script runs bridged commands; it must not ride on stdin, or wsl.exe takes its remaining lines.
+cat > "$ROOT/c/plug/scripts/env/stdin_probe.sh" <<'EOF'
+#!/usr/bin/env bash
+. "$(dirname "$0")/platform.sh"
+cat
+EOF
+IB_SCRIPT="bash '$ROOT/c/plug/scripts/env/stdin_probe.sh' >/dev/null
+echo after-bridge
+printf piped | bash '$ROOT/c/plug/scripts/env/stdin_probe.sh'"
+IB_CMD=$(node -e '
+const s = require("fs").readFileSync(process.argv[1], "utf8")
+const f = /function inBash\([\s\S]*?\n}\n/.exec(s)[0]
+process.stdout.write(new Function(f + "return inBash")()(process.argv[2]))' "$REPO/workflows/orchestration.js" "$IB_SCRIPT")
+IB_OUT=$(PATH="$WB:$PATH" bash -c "$IB_CMD" </dev/null 2>&1)
+chk "a workflow script keeps its lines after a bridged command" "$(echo "$IB_OUT" | grep -c '^after-bridge$')" "1"
+chk "  and a pipe inside it still reaches the bridged command" "$(echo "$IB_OUT" | grep -c '^piped$')" "1"
+OLD_OUT=$(PATH="$WB:$PATH" bash -c "bash <<'BW_SH'
+$IB_SCRIPT
+BW_SH" </dev/null 2>&1)
+chk "  (the fake wsl.exe reproduces the loss when the script is fed on stdin)" "$(echo "$OLD_OUT" | grep -c '^after-bridge$')" "0"
 
 # Without wsl.exe it must fail honestly.
 NB="$ROOT/nowsl"; mkdir -p "$NB"; cp "$WB/uname" "$NB/"

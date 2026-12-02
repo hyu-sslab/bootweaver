@@ -55,7 +55,7 @@ const MUTATIONS = {
   'check-bypassed-for-one-fixer': [['`bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" verify; CHECK_RC=$?\\n` +', '(c.fixer === \'boot-flow-fixer\' ? `CHECK_RC=0\\n` : `bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" verify; CHECK_RC=$?\\n`) +']],
   'check-limits-loosened-for-one-fixer': [['`bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" verify; CHECK_RC=$?\\n` +', '`${c.fixer === \'machine-file-fixer\' ? \'MAX_FILES=99 MAX_HUNKS=99 \' : \'\'}bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" verify; CHECK_RC=$?\\n` +']],
   'all-declined-skips-reanalysis': [["    if (!ctx.escalated) {\n      await escalateInIteration(ctx, '-declined',", "    if (false) {\n      await escalateInIteration(ctx, '-declined',"]],
-  'all-declined-not-recorded-dry': [["'stall', ctx.analystNewFacts, true),", "'stall', ctx.analystNewFacts, false),"]],
+  'all-declined-not-recorded-dry': [["'stall', ctx.analystNewFacts, true, declineReasons", "'stall', ctx.analystNewFacts, false, declineReasons"]],
   'all-declined-stops-the-run': [["    ctx.fixer = 'none (all declined)'; ctx.result = 'no change'\n    return 'continue'", "    stopped = true; stopReason = 'EXHAUSTED'\n    return 'break'"]],
   'candidates-capped-at-two': [['for (const candidate of candidates) {', 'for (const candidate of candidates.slice(0, 2)) {']],
   'rejected-change-not-rolled-back': [['`if [ $CHECK_RC -ne 0 ]; then bash "${PLUGIN}/scripts/repair/check_repair.sh" "${workdir}" restore; fi\\n` +', '`:\\n` +']],
